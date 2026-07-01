@@ -627,7 +627,7 @@ function sourceNameFromUrl(url) {
   return null;
 }
 
-async function fetchJSON(url, { retries = 4, priority = 'core' } = {}) {
+async function fetchProxiedText(url, { retries = 4, priority = 'core', headers = { 'X-Return-Format': 'text' } } = {}) {
   // Deduplication: if this exact URL is already in-flight, share its promise.
   if (inFlight.has(url)) return inFlight.get(url);
 
@@ -638,7 +638,7 @@ async function fetchJSON(url, { retries = 4, priority = 'core' } = {}) {
         // Each attempt is its own queue slot — slot releases on response headers,
         // so a 429 sleep never blocks other queued requests.
         const res = await runQueued(
-          () => fetch(buildProxyUrl(url), { headers: { 'X-Return-Format': 'text' } }),
+          () => fetch(buildProxyUrl(url), { headers }),
           priority
         );
         if (res.status === 429) {
@@ -650,7 +650,7 @@ async function fetchJSON(url, { retries = 4, priority = 'core' } = {}) {
         if (!res.ok) throw new Error('Network error ' + res.status);
         const text = await res.text();
         markSource(sourceName, true);
-        return JSON.parse(text);
+        return text;
       }
       throw new Error('Rate limited');
     } catch (e) {
@@ -663,6 +663,10 @@ async function fetchJSON(url, { retries = 4, priority = 'core' } = {}) {
 
   inFlight.set(url, promise);
   return promise;
+}
+
+async function fetchJSON(url, opts = {}) {
+  return JSON.parse(await fetchProxiedText(url, opts));
 }
 
 async function fetchChart(symbol, range = '1d', interval = '5m', priority = 'core') {
@@ -1032,26 +1036,32 @@ async function fetchWikiSummary(name) {
   // Company descriptions are effectively static — cache for a week.
   return cached(`wiki:${name}`, 7 * 24 * 3600_000, async () => {
     try {
-      let title = await wikiOpenSearch(name);
-      let matchedQuery = name;
-      if (!title) {
-        const cleaned = cleanCompanyName(name);
-        if (cleaned && cleaned !== name) {
-          title = await wikiOpenSearch(cleaned);
-          matchedQuery = cleaned;
-        }
+      const cleaned = cleanCompanyName(name);
+      // Yahoo's screener data truncates long names mid-word (e.g. "Taiwan
+      // Semiconductor Manufactur"), which defeats the suffix-stripping above
+      // since it expects a clean ending. Dropping the last (likely truncated)
+      // word is a third fallback candidate for that case.
+      const droppedLastWord = name.replace(/\s+\S+$/, '');
+
+      // Run every candidate name variant concurrently instead of one at a
+      // time. wikiOpenSearch is a direct CORS fetch to Wikipedia (no proxy or
+      // rate-limit queue involved), so there's no cost to asking all 3 at
+      // once — this turns up to 3 sequential round trips into the time of 1,
+      // while still preferring results in the same priority order as before.
+      const candidates = [
+        { query: name, promise: wikiOpenSearch(name) },
+        cleaned && cleaned !== name ? { query: cleaned, promise: wikiOpenSearch(cleaned) } : null,
+        droppedLastWord && droppedLastWord !== name && droppedLastWord.length > 3
+          ? { query: droppedLastWord, promise: wikiOpenSearch(droppedLastWord) }
+          : null,
+      ].filter(Boolean);
+
+      const results = await Promise.all(candidates.map(c => c.promise.catch(() => null)));
+      let title = null, matchedQuery = name;
+      for (let i = 0; i < candidates.length; i++) {
+        if (results[i]) { title = results[i]; matchedQuery = candidates[i].query; break; }
       }
-      if (!title) {
-        // Yahoo's screener data truncates long names mid-word (e.g. "Taiwan
-        // Semiconductor Manufactur"), which defeats the suffix-stripping
-        // above since it expects a clean ending. Drop the last (likely
-        // truncated) word and try once more.
-        const droppedLastWord = name.replace(/\s+\S+$/, '');
-        if (droppedLastWord && droppedLastWord !== name && droppedLastWord.length > 3) {
-          title = await wikiOpenSearch(droppedLastWord);
-          matchedQuery = droppedLastWord;
-        }
-      }
+
       if (!title) { markSource('Wikipedia', true); return null; }
       const summaryRes = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`);
       if (!summaryRes.ok) { markSource('Wikipedia', true); return null; }
@@ -1069,7 +1079,10 @@ async function fetchWikiSummary(name) {
 async function fetchNews(symbol) {
   const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(symbol)}&newsCount=4&quotesCount=0`;
   return cached(`news:${symbol}`, 10 * 60_000, async () => {
-    const data = await fetchJSON(url, { priority: 'extra' });
+    // Headlines are enrichment, not critical data — 2 retries instead of the
+    // default 4 so a rate-limited proxy fails fast instead of making the user
+    // wait through several stacked backoffs for something non-essential.
+    const data = await fetchJSON(url, { priority: 'extra', retries: 2 });
     return (data.news || []).slice(0, 4);
   });
 }
@@ -1265,22 +1278,13 @@ async function fetchFinnhubRecommendation(symbol) {
 async function fetchBingNews(query) {
   const url = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss`;
   return cached(`bing:${query}`, 10 * 60_000, async () => {
-    let text;
-    try {
-      text = await runQueued(async () => {
-        for (let attempt = 0; attempt <= 4; attempt++) {
-          const res = await fetch(buildProxyUrl(url));
-          if (res.status === 429) { await sleep(600 * (attempt + 1)); continue; }
-          if (!res.ok) throw new Error('Network error ' + res.status);
-          return res.text();
-        }
-        throw new Error('Rate limited');
-      }, 'extra');
-      markSource('Bing', true);
-    } catch (e) {
-      markSource('Bing', false);
-      throw e;
-    }
+    // Same fast-fail tradeoff as fetchNews (2 retries, not 4) — this also now
+    // shares fetchJSON's dedup/adaptive-concurrency/jitter handling instead of
+    // a separate hand-rolled retry loop that didn't have any of that.
+    // No X-Return-Format header here: jina's default (headerless) response for
+    // this URL is the "### [title](link)" markdown the parsing below expects;
+    // the header switches jina to a different plaintext extraction instead.
+    const text = await fetchProxiedText(url, { priority: 'extra', retries: 2, headers: {} });
 
     const xmlItems = Array.from(new DOMParser().parseFromString(text, 'text/xml').querySelectorAll('item'))
       .slice(0, 4)
