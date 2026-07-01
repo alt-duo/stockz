@@ -1,0 +1,1702 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Market Pulse</title>
+<script>
+  // Applied before first paint so switching themes never flashes the wrong one.
+  try {
+    const s = JSON.parse(localStorage.getItem('mp_settings_v1') || '{}');
+    if (s.theme === 'light') document.documentElement.setAttribute('data-theme', 'light');
+  } catch (e) { /* ignore */ }
+</script>
+<style>
+  :root{
+    --bg:#0b0e14; --panel:#11151f; --panel2:#161b27; --border:#232938;
+    --text:#e6e9f0; --muted:#8a93a6; --green:#3ecf8e; --red:#f4574d; --accent:#5b8cff; --warn:#ffc156;
+  }
+  :root[data-theme="light"]{
+    --bg:#f4f5f7; --panel:#ffffff; --panel2:#eef0f3; --border:#dde1e7;
+    --text:#1a1d24; --muted:#5b6573; --green:#1f9d63; --red:#d8392f; --accent:#3b66e0; --warn:#9a6b00;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0; background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  }
+  header{
+    padding:24px 32px 12px; border-bottom:1px solid var(--border);
+    display:flex; align-items:baseline; justify-content:space-between; flex-wrap:wrap; gap:8px;
+  }
+  header h1{margin:0; font-size:22px; font-weight:700; letter-spacing:.2px;}
+  header .sub{color:var(--muted); font-size:13px;}
+  header .head-row{display:flex; align-items:center; gap:14px; flex-wrap:wrap;}
+  .search-form{display:flex; gap:6px;}
+  .search-form input{
+    background:var(--panel2); border:1px solid var(--border); border-radius:8px;
+    color:var(--text); padding:7px 12px; font-size:13px; width:220px; outline:none;
+  }
+  .search-form input:focus{border-color:var(--accent);}
+  .search-form button{
+    background:var(--accent); border:none; border-radius:8px; color:#fff;
+    font-size:13px; font-weight:600; padding:7px 16px; cursor:pointer;
+  }
+  .search-form button:hover{opacity:.9;}
+  .search-hint{font-size:11px; color:var(--muted); margin-top:4px;}
+  main{padding:24px 32px 60px; max-width:1200px; margin:0 auto;}
+  .indices{
+    display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr));
+    gap:16px; margin-bottom:32px;
+  }
+  .card{
+    background:var(--panel); border:1px solid var(--border); border-radius:12px;
+    padding:18px 20px;
+  }
+  .index-name{font-size:13px; color:var(--muted); margin-bottom:6px;}
+  .index-price{font-size:26px; font-weight:700;}
+  .index-change{font-size:14px; font-weight:600; margin-top:4px;}
+  .up{color:var(--green);} .down{color:var(--red);}
+  .range-tabs{display:flex; gap:4px; margin-top:14px; flex-wrap:wrap;}
+  .range-tab{
+    font-size:11px; font-weight:600; color:var(--muted); background:var(--panel2);
+    border:1px solid var(--border); border-radius:6px; padding:3px 8px; cursor:pointer;
+  }
+  .range-tab.active{color:var(--text); background:color-mix(in srgb, var(--accent) 18%, var(--panel2)); border-color:var(--accent);}
+  .chart-wrap{margin-top:10px; position:relative; height:90px;}
+  .chart-wrap canvas{width:100%; height:100%; display:block;}
+  .chart-loading{position:absolute; inset:0; display:flex; align-items:center; justify-content:center; color:var(--muted); font-size:11px;}
+  section.movers{margin-bottom:36px;}
+  .section-title{font-size:16px; font-weight:700; margin:0 0 6px; display:flex; align-items:center; gap:8px;}
+  .section-title .pill{
+    font-size:11px; font-weight:600; color:var(--muted); background:var(--panel2);
+    border:1px solid var(--border); border-radius:20px; padding:2px 10px;
+  }
+  .section-note{font-size:12px; color:var(--muted); margin:0 0 14px; max-width:760px; line-height:1.5;}
+  .mover-grid{display:grid; gap:14px;}
+  .mover-card{
+    background:var(--panel); border:1px solid var(--border); border-radius:12px;
+    padding:16px 20px;
+  }
+  .mover-top{display:grid; grid-template-columns:150px 1fr auto; gap:18px; align-items:center;}
+  .mover-extra{
+    margin-top:14px; padding-top:14px; border-top:1px solid var(--border);
+    display:grid; grid-template-columns:1.1fr 1fr; gap:20px;
+  }
+  .mover-desc{font-size:12.5px; color:var(--muted); line-height:1.55;}
+  .mover-desc .wiki-credit{font-size:10.5px; opacity:.7; display:block; margin-top:4px;}
+  .news-list{list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:8px;}
+  .news-list li{font-size:12.5px; line-height:1.4;}
+  .news-list a{color:var(--text); text-decoration:none;}
+  .news-list a:hover{color:var(--accent); text-decoration:underline;}
+  .news-list .pub{color:var(--muted); font-size:11px;}
+  .extra-loading{font-size:12px; color:var(--muted);}
+  @media (max-width:760px){
+    .mover-extra{grid-template-columns:1fr;}
+  }
+  .mover-id .sym{font-weight:700; font-size:16px;}
+  .mover-id .nm{font-size:12px; color:var(--muted); margin-top:2px;}
+  .mover-price{font-size:15px; font-weight:600; text-align:right;}
+  .mover-details{display:flex; flex-direction:column; gap:6px; font-size:13px;}
+  .rating-row{display:flex; align-items:center; gap:8px; flex-wrap:wrap;}
+  .stat-row{display:flex; gap:14px; flex-wrap:wrap; font-size:12px; color:var(--muted);}
+  .stat-row b{color:var(--text); font-weight:600;}
+  .badge{
+    font-size:11px; font-weight:700; padding:2px 8px; border-radius:6px; text-transform:uppercase;
+    letter-spacing:.3px;
+  }
+  .badge.buy{background:rgba(62,207,142,.15); color:var(--green);}
+  .badge.hold{background:rgba(255,193,86,.15); color:var(--warn);}
+  .badge.sell{background:rgba(244,87,77,.15); color:var(--red);}
+  .badge.bullish{background:rgba(62,207,142,.15); color:var(--green);}
+  .badge.bearish{background:rgba(244,87,77,.15); color:var(--red);}
+  .badge.neutral{background:rgba(138,147,166,.15); color:var(--muted);}
+  .muted{color:var(--muted);}
+  .err{color:var(--red); font-size:13px;}
+  .loading{color:var(--muted); font-size:13px; padding:20px 0;}
+  footer{padding:20px 32px 40px; color:var(--muted); font-size:12px; text-align:center; max-width:900px; margin:0 auto; line-height:1.6;}
+  @media (max-width:640px){
+    .mover-top{grid-template-columns:1fr; text-align:left;}
+    .mover-price{text-align:left;}
+  }
+
+  .lookup-card{
+    background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:20px 22px;
+  }
+  .lookup-head{display:flex; justify-content:space-between; align-items:flex-start; gap:16px; flex-wrap:wrap;}
+  .lookup-head .sym{font-size:22px; font-weight:700;}
+  .lookup-head .nm{font-size:13px; color:var(--muted); margin-top:2px;}
+  .lookup-head .price{font-size:24px; font-weight:700; text-align:right;}
+  .source-tag{
+    font-size:9.5px; font-weight:700; text-transform:uppercase; letter-spacing:.4px;
+    color:var(--muted); background:var(--panel2); border:1px solid var(--border);
+    border-radius:4px; padding:1px 5px; margin-left:6px;
+  }
+  .lookup-stats{
+    display:grid; grid-template-columns:repeat(auto-fit,minmax(140px,1fr)); gap:10px;
+    margin-top:16px; font-size:12px; color:var(--muted);
+  }
+  .lookup-stats b{color:var(--text); display:block; font-size:14px; font-weight:700; margin-top:2px;}
+  .lookup-extra{
+    margin-top:18px; padding-top:16px; border-top:1px solid var(--border);
+    display:grid; grid-template-columns:1.1fr 1fr 1fr; gap:20px;
+  }
+  .lookup-col h4{margin:0 0 8px; font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.4px;}
+  .lookup-extra2{
+    margin-top:18px; padding-top:16px; border-top:1px solid var(--border);
+    display:grid; grid-template-columns:1fr 1fr; gap:20px;
+  }
+  @media (max-width:900px){
+    .lookup-extra, .lookup-extra2{grid-template-columns:1fr;}
+  }
+  .earnings-table{width:100%; font-size:12.5px; border-collapse:collapse;}
+  .earnings-table th{text-align:left; color:var(--muted); font-weight:600; font-size:11px; padding-bottom:6px;}
+  .earnings-table td{padding:4px 8px 4px 0; border-top:1px solid var(--border); white-space:nowrap;}
+  .earnings-table th{padding-right:8px;}
+  .insider-stats{display:flex; gap:20px;}
+  .insider-stats .stat{font-size:20px; font-weight:700;}
+  .insider-stats .lbl{font-size:11px; color:var(--muted);}
+
+  .icon-btn{
+    background:var(--panel2); border:1px solid var(--border); border-radius:8px;
+    color:var(--text); width:34px; height:34px; font-size:16px; cursor:pointer;
+    display:flex; align-items:center; justify-content:center;
+  }
+  .icon-btn:hover{border-color:var(--accent);}
+  .settings-popover{
+    position:absolute; top:64px; right:32px; z-index:50; width:320px;
+    background:var(--panel); border:1px solid var(--border); border-radius:12px;
+    padding:18px; box-shadow:0 12px 32px rgba(0,0,0,.35);
+  }
+  .settings-popover h3{margin:0 0 14px; font-size:14px;}
+  .settings-row{margin-bottom:14px;}
+  .settings-row label{display:block; font-size:12px; color:var(--muted); margin-bottom:6px;}
+  .settings-row .hint{font-size:11px; color:var(--muted); margin-top:5px; line-height:1.5;}
+  .theme-toggle{display:flex; gap:6px;}
+  .theme-toggle button{
+    flex:1; padding:6px 0; border-radius:7px; border:1px solid var(--border);
+    background:var(--panel2); color:var(--text); font-size:12px; cursor:pointer;
+  }
+  .theme-toggle button.active{border-color:var(--accent); background:#5b8cff22;}
+  .settings-row input[type="text"], .settings-row input[type="password"]{
+    width:100%; background:var(--panel2); border:1px solid var(--border); border-radius:7px;
+    color:var(--text); padding:7px 10px; font-size:12.5px; outline:none;
+  }
+  .settings-row input:focus{border-color:var(--accent);}
+  .settings-actions{display:flex; gap:8px; margin-top:6px;}
+  .settings-actions button{
+    font-size:12px; font-weight:600; padding:5px 12px; border-radius:6px; cursor:pointer;
+    border:1px solid var(--border); background:var(--panel2); color:var(--text);
+  }
+  .settings-actions button.primary{background:var(--accent); border-color:var(--accent); color:#fff;}
+  .settings-close{position:absolute; top:12px; right:14px; background:none; border:none; color:var(--muted); font-size:16px; cursor:pointer;}
+
+  .recent-chips{display:flex; gap:6px; flex-wrap:wrap; margin-top:8px;}
+  .recent-chip{
+    font-size:11.5px; color:var(--muted); background:var(--panel2); border:1px solid var(--border);
+    border-radius:14px; padding:3px 10px; cursor:pointer;
+  }
+  .recent-chip:hover{color:var(--text); border-color:var(--accent);}
+
+  .pin-btn{
+    background:none; border:1px solid var(--border); border-radius:6px; color:var(--muted);
+    font-size:11px; padding:2px 8px; cursor:pointer; margin-left:8px;
+  }
+  .pin-btn.pinned{color:var(--warn); border-color:var(--warn);}
+  .pin-btn:hover{color:var(--text);}
+
+  #watchlistPinned .mover-grid{grid-template-columns:repeat(auto-fill,minmax(220px,1fr)); display:grid;}
+  .pinned-card{
+    background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px 16px;
+    display:flex; flex-direction:column; gap:6px;
+  }
+  .pinned-card .row{display:flex; justify-content:space-between; align-items:center;}
+  .pinned-card .sym{font-weight:700; font-size:14px; cursor:pointer;}
+  .pinned-card .sym:hover{color:var(--accent);}
+  .pinned-empty{font-size:12.5px; color:var(--muted); padding:8px 0;}
+  .pinned-card .price-line{font-size:14px; font-weight:700; margin-top:2px;}
+
+  .compare-row{display:flex; gap:6px; margin:10px 0 4px; flex-wrap:wrap; align-items:center;}
+  .compare-row input{
+    background:var(--panel2); border:1px solid var(--border); border-radius:7px;
+    color:var(--text); padding:5px 10px; font-size:12px; width:110px; outline:none;
+  }
+  .compare-row button{
+    font-size:12px; font-weight:600; padding:5px 12px; border-radius:7px; cursor:pointer;
+    border:1px solid var(--border); background:var(--panel2); color:var(--text);
+  }
+  .compare-legend{display:flex; gap:12px; flex-wrap:wrap; font-size:11.5px; margin-top:6px;}
+  .compare-legend span{display:flex; align-items:center; gap:5px;}
+  .compare-legend .swatch{width:10px; height:10px; border-radius:2px; display:inline-block;}
+  .compare-chip{display:flex; align-items:center; gap:4px;}
+  .compare-chip button{
+    background:none; border:none; color:var(--muted); cursor:pointer; font-size:13px; padding:0 2px;
+  }
+
+  .status-strip{
+    display:flex; gap:14px; flex-wrap:wrap; font-size:10.5px; color:var(--muted);
+    margin-top:10px; padding-top:10px; border-top:1px solid var(--border);
+  }
+  .status-strip .dot{width:6px; height:6px; border-radius:50%; display:inline-block; margin-right:4px;}
+  .status-strip .ok .dot{background:var(--green);}
+  .status-strip .stale .dot{background:var(--warn);}
+  .status-strip .fail .dot{background:var(--red);}
+
+  .caveat-note{
+    font-size:11px; color:var(--warn); background:rgba(255,193,86,.1); border:1px solid rgba(255,193,86,.3);
+    border-radius:6px; padding:5px 9px; margin-top:8px; line-height:1.4;
+  }
+</style>
+</head>
+<body>
+
+<header style="position:relative;">
+  <div class="head-row">
+    <h1>📈 Market Pulse</h1>
+    <form class="search-form" id="searchForm">
+      <input id="searchInput" type="text" placeholder="Search a ticker, e.g. SOXL, USD, TSLA" autocomplete="off" />
+      <button type="submit">Search</button>
+    </form>
+    <button type="button" class="icon-btn" id="settingsBtn" title="Settings" aria-label="Settings">⚙</button>
+  </div>
+  <div class="sub" id="asof">Loading…</div>
+  <div class="recent-chips" id="recentChips"></div>
+
+  <div class="settings-popover" id="settingsPopover" style="display:none;">
+    <button type="button" class="settings-close" id="settingsClose" aria-label="Close">✕</button>
+    <h3>Settings</h3>
+    <div class="settings-row">
+      <label>Theme</label>
+      <div class="theme-toggle">
+        <button type="button" data-theme-choice="dark">Dark</button>
+        <button type="button" data-theme-choice="light">Light</button>
+      </div>
+    </div>
+    <div class="settings-row">
+      <label>Finnhub API key (optional)</label>
+      <input type="password" id="finnhubKeyInput" placeholder="Paste your free Finnhub key" autocomplete="off" />
+      <div class="hint">
+        Adds real analyst recommendation trends for <em>any</em> ticker you search, not just
+        today's screened movers. Get a free key at finnhub.io — stored only in this browser,
+        never sent anywhere but Finnhub.
+      </div>
+      <div class="settings-actions">
+        <button type="button" class="primary" id="saveFinnhubKey">Save</button>
+        <button type="button" id="clearFinnhubKey">Clear</button>
+      </div>
+    </div>
+    <div class="settings-row">
+      <label>Custom CORS proxy (advanced)</label>
+      <input type="text" id="proxyBaseInput" placeholder="https://r.jina.ai/{raw}" autocomplete="off" />
+      <div class="hint">
+        Template for proxying requests around CORS. Use <code>{raw}</code> for an unencoded
+        target URL (jina-style) or <code>{enc}</code> for a URL-encoded one (e.g. a self-hosted
+        worker using <code>?url=</code>). Leave blank to use the default public proxy.
+      </div>
+      <div class="settings-actions">
+        <button type="button" class="primary" id="saveProxyBase">Save</button>
+        <button type="button" id="resetProxyBase">Reset to default</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main>
+  <section class="movers" id="lookupSection" style="display:none;">
+    <div class="section-title">Stock Lookup <span class="pill">multi-source</span></div>
+    <div id="lookupResult"></div>
+  </section>
+
+  <section class="movers" id="watchlistPinned">
+    <div class="section-title">My Watchlist <span class="pill">pinned by you</span></div>
+    <div class="mover-grid" id="pinnedGrid">
+      <div class="pinned-empty">No pinned tickers yet — pin one from a lookup or any card below to track it here.</div>
+    </div>
+  </section>
+
+  <div class="indices" id="indices">
+    <div class="loading">Loading index prices…</div>
+  </div>
+
+  <section class="movers">
+    <div class="section-title">Today's Biggest Gainers <span class="pill">auto-detected</span></div>
+    <div class="mover-grid" id="gainers"><div class="loading">Scanning the market…</div></div>
+  </section>
+
+  <section class="movers">
+    <div class="section-title">Today's Biggest Losers <span class="pill">auto-detected</span></div>
+    <div class="mover-grid" id="losers"><div class="loading">Scanning the market…</div></div>
+  </section>
+
+  <section class="movers">
+    <div class="section-title">Potential Watchlist <span class="pill">analyst-rated screen</span></div>
+    <p class="section-note">
+      This is <b>not a prediction or a recommendation</b>. It's a mechanical screen of actively traded
+      stocks that currently carry the strongest analyst consensus rating on Yahoo Finance
+      (lowest average rating score, where 1.0 = Strong Buy). Ratings reflect analysts' published
+      targets, not a forecast of what will happen — always do your own research before acting.
+    </p>
+    <div class="mover-grid" id="watchlist"><div class="loading">Screening for analyst-rated names…</div></div>
+  </section>
+</main>
+
+<footer>
+  Data pulled live from multiple sources: Yahoo Finance (prices, charts, screeners, news), Nasdaq.com
+  (secondary quote/fundamentals confirmation), Wikipedia (company descriptions), and Bing News
+  (secondary headlines) — all proxied client-side for CORS. Refresh the page for the latest snapshot.
+  Sentiment is a heuristic combining analyst consensus and price action. Nothing on this page is financial
+  advice or a prediction of future performance — it's a summary of publicly available data for research purposes.
+</footer>
+
+<script>
+// --- Settings: theme, optional Finnhub key, optional custom proxy. All local-only. ---
+const SETTINGS_KEY = 'mp_settings_v1';
+const DEFAULT_PROXY_TEMPLATE = 'https://r.jina.ai/{raw}';
+
+function loadSettings() {
+  try { return Object.assign({ theme: 'dark', finnhubKey: '', proxyBase: '' }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); }
+  catch (e) { return { theme: 'dark', finnhubKey: '', proxyBase: '' }; }
+}
+
+function saveSettings(patch) {
+  const next = Object.assign(loadSettings(), patch);
+  try { localStorage.setItem(SETTINGS_KEY, JSON.stringify(next)); } catch (e) { /* storage disabled */ }
+  SETTINGS = next;
+  return next;
+}
+
+let SETTINGS = loadSettings();
+
+function buildProxyUrl(target) {
+  const tmpl = SETTINGS.proxyBase || DEFAULT_PROXY_TEMPLATE;
+  return tmpl.replace('{enc}', encodeURIComponent(target)).replace('{raw}', target);
+}
+
+function applyTheme(theme) {
+  document.documentElement.setAttribute('data-theme', theme === 'light' ? 'light' : 'dark');
+  document.querySelectorAll('[data-theme-choice]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.themeChoice === theme);
+  });
+}
+
+const INDICES = [
+  { symbol: '^DJI', name: 'Dow Jones Industrial Average' },
+  { symbol: '^GSPC', name: 'S&P 500' },
+  { symbol: '^IXIC', name: 'Nasdaq Composite' },
+];
+
+const RANGES = [
+  { key: '1d', label: '1D', range: '1d', interval: '5m' },
+  { key: '5d', label: '5D', range: '5d', interval: '15m' },
+  { key: '1mo', label: '1M', range: '1mo', interval: '1d' },
+  { key: '6mo', label: '6M', range: '6mo', interval: '1d' },
+  { key: '1y', label: '1Y', range: '1y', interval: '1wk' },
+  { key: '5y', label: '5Y', range: '5y', interval: '1mo' },
+];
+
+function fmt(n, d = 2) {
+  if (n === null || n === undefined || isNaN(n)) return '—';
+  return Number(n).toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+
+function fmtCompact(n) {
+  if (n === null || n === undefined || isNaN(n)) return '—';
+  return Number(n).toLocaleString(undefined, { notation: 'compact', maximumFractionDigits: 1 });
+}
+
+function changeClass(n) {
+  return n > 0 ? 'up' : (n < 0 ? 'down' : '');
+}
+
+function arrow(n) {
+  return n > 0 ? '▲' : (n < 0 ? '▼' : '');
+}
+
+// --- Persistent watchlist: pin any symbol from a mover card or lookup, stored locally. ---
+const WATCHLIST_KEY = 'mp_watchlist_v1';
+
+function getWatchlist() {
+  try { return JSON.parse(localStorage.getItem(WATCHLIST_KEY) || '[]'); }
+  catch (e) { return []; }
+}
+
+function isPinned(symbol) {
+  return getWatchlist().some(w => w.symbol === symbol);
+}
+
+function togglePin(symbol, name) {
+  const list = getWatchlist();
+  const idx = list.findIndex(w => w.symbol === symbol);
+  if (idx >= 0) list.splice(idx, 1);
+  else list.unshift({ symbol, name });
+  try { localStorage.setItem(WATCHLIST_KEY, JSON.stringify(list)); } catch (e) { /* storage disabled */ }
+  document.querySelectorAll(`.pin-btn[data-pin-symbol="${symbol}"]`).forEach(btn => {
+    const pinned = idx < 0; // we just added it
+    btn.classList.toggle('pinned', pinned);
+    btn.textContent = pinned ? '★ Pinned' : '☆ Pin';
+  });
+  renderPinnedWatchlist();
+}
+
+function pinButtonHtml(symbol, name) {
+  const pinned = isPinned(symbol);
+  return `<button type="button" class="pin-btn${pinned ? ' pinned' : ''}" data-pin-symbol="${symbol}" data-pin-name="${name.replace(/"/g, '&quot;')}">${pinned ? '★ Pinned' : '☆ Pin'}</button>`;
+}
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.pin-btn');
+  if (btn) togglePin(btn.dataset.pinSymbol, btn.dataset.pinName);
+});
+
+async function renderPinnedWatchlist() {
+  const grid = document.getElementById('pinnedGrid');
+  const list = getWatchlist();
+  if (!list.length) {
+    grid.innerHTML = `<div class="pinned-empty">No pinned tickers yet — pin one from a lookup or any card below to track it here.</div>`;
+    return;
+  }
+  grid.innerHTML = list.map(w => `
+    <div class="pinned-card" data-symbol="${w.symbol}">
+      <div class="row">
+        <span class="sym" data-go-symbol="${w.symbol}">${w.symbol}</span>
+        <button type="button" class="pin-btn pinned" data-pin-symbol="${w.symbol}" data-pin-name="${w.name.replace(/"/g, '&quot;')}">✕</button>
+      </div>
+      <div class="muted" style="font-size:11px;">${w.name}</div>
+      <div class="price-line">—</div>
+    </div>`).join('');
+
+  list.forEach(async (w) => {
+    try {
+      const result = await fetchChart(w.symbol, '1d', '5m');
+      const meta = result.meta;
+      const chg = meta.regularMarketPrice - meta.chartPreviousClose;
+      const pct = (chg / meta.chartPreviousClose) * 100;
+      const card = grid.querySelector(`.pinned-card[data-symbol="${w.symbol}"] .price-line`);
+      if (card) {
+        card.innerHTML = `$${fmt(meta.regularMarketPrice)} <span class="${changeClass(chg)}">${arrow(chg)} ${fmt(pct)}%</span>`;
+      }
+    } catch (e) {
+      const card = grid.querySelector(`.pinned-card[data-symbol="${w.symbol}"] .price-line`);
+      if (card) card.innerHTML = `<span class="muted">price unavailable</span>`;
+    }
+  });
+}
+
+document.addEventListener('click', (e) => {
+  const goEl = e.target.closest('[data-go-symbol]');
+  if (goEl) {
+    document.getElementById('searchInput').value = goEl.dataset.goSymbol;
+    runLookup(goEl.dataset.goSymbol);
+  }
+});
+
+// --- Recently-viewed tickers: quick-access chips under the search bar. ---
+const RECENT_KEY = 'mp_recent_v1';
+const RECENT_MAX = 8;
+
+function trackRecentSymbol(symbol) {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch (e) { /* ignore */ }
+  list = [symbol, ...list.filter(s => s !== symbol)].slice(0, RECENT_MAX);
+  try { localStorage.setItem(RECENT_KEY, JSON.stringify(list)); } catch (e) { /* storage disabled */ }
+  renderRecentChips();
+}
+
+function renderRecentChips() {
+  let list = [];
+  try { list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]'); } catch (e) { /* ignore */ }
+  const el = document.getElementById('recentChips');
+  if (!list.length) { el.innerHTML = ''; return; }
+  el.innerHTML = `<span class="muted" style="font-size:11px;">Recent:</span> ` +
+    list.map(s => `<span class="recent-chip" data-go-symbol="${s}">${s}</span>`).join('');
+}
+
+// r.jina.ai rate-limits aggressively, so all proxied requests share one
+// small-concurrency queue with retry-on-429 instead of firing in parallel.
+// Two priority lanes: 'core' (prices/charts/screeners — what the user is staring
+// at first) always drains before 'extra' (descriptions/news), so the page never
+// feels stuck behind 30 enrichment requests for cards that aren't visible yet.
+//
+// Three rate-limit improvements over a naive queue:
+//   1. Adaptive concurrency — back off MAX_CONCURRENT when 429s hit, recover after clean runs.
+//   2. In-flight deduplication — identical URLs in-flight share one promise; no duplicate requests.
+//   3. Jitter on retry backoff — prevents all retries firing at the same tick (thundering herd).
+
+let maxConcurrent = 3;
+let activeRequests = 0;
+let consecutive429s = 0;
+const coreQueue = [];
+const extraQueue = [];
+const inFlight = new Map(); // url → Promise
+
+function adaptConcurrency(got429) {
+  if (got429) {
+    consecutive429s++;
+    // Back off: halve concurrency (floor 1) after 2 consecutive 429s.
+    if (consecutive429s >= 2) maxConcurrent = Math.max(1, Math.floor(maxConcurrent / 2));
+  } else {
+    consecutive429s = 0;
+    // Recover: inch back up toward 3 after each clean run.
+    maxConcurrent = Math.min(3, maxConcurrent + 1);
+  }
+}
+
+function runQueued(task, priority = 'core') {
+  return new Promise((resolve, reject) => {
+    (priority === 'core' ? coreQueue : extraQueue).push({ task, resolve, reject });
+    pumpQueue();
+  });
+}
+
+function pumpQueue() {
+  if (activeRequests >= maxConcurrent) return;
+  const queue = coreQueue.length ? coreQueue : extraQueue;
+  if (!queue.length) return;
+  const { task, resolve, reject } = queue.shift();
+  activeRequests++;
+  task().then(resolve, reject).finally(() => {
+    activeRequests--;
+    pumpQueue();
+  });
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+function jitter(ms) { return sleep(ms * (0.75 + Math.random() * 0.5)); }
+
+// --- localStorage cache: pre-processing layer so repeat loads (refresh, revisits
+// within the TTL window) skip the network/proxy queue entirely and render instantly. ---
+const CACHE_PREFIX = 'mp_cache_v1_';
+
+function cacheGet(key) {
+  try {
+    const raw = localStorage.getItem(CACHE_PREFIX + key);
+    if (!raw) return undefined;
+    const { t, ttl, v } = JSON.parse(raw);
+    if (Date.now() - t > ttl) return undefined;
+    return v;
+  } catch (e) { return undefined; }
+}
+
+function cacheSet(key, value, ttl) {
+  try {
+    localStorage.setItem(CACHE_PREFIX + key, JSON.stringify({ t: Date.now(), ttl, v: value }));
+  } catch (e) { /* storage disabled or full — degrade to no caching */ }
+}
+
+async function cached(key, ttlMs, fn) {
+  const hit = cacheGet(key);
+  if (hit !== undefined) return hit;
+  const value = await fn();
+  cacheSet(key, value, ttlMs);
+  return value;
+}
+
+// --- Per-source health tracking, so failures/staleness are visible instead of
+// silent. Any UI with a `.status-strip[data-live]` element auto-updates. ---
+let sourceStatus = {};
+
+function markSource(name, ok) {
+  if (!name) return;
+  sourceStatus[name] = { ok, time: Date.now() };
+  document.querySelectorAll('.status-strip[data-live]').forEach(renderStatusStripEl);
+}
+
+function timeAgo(ts) {
+  const s = Math.floor((Date.now() - ts) / 1000);
+  if (s < 5) return 'just now';
+  if (s < 60) return `${s}s ago`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m}m ago`;
+  return `${Math.floor(m / 60)}h ago`;
+}
+
+function renderStatusStripEl(el) {
+  const names = ['Yahoo', 'Nasdaq', 'Wikipedia', 'Bing', 'Finnhub'];
+  const known = names.filter(n => sourceStatus[n]);
+  if (!known.length) { el.innerHTML = ''; return; }
+  el.innerHTML = known.map(n => {
+    const s = sourceStatus[n];
+    return `<span class="${s.ok ? 'ok' : 'fail'}"><span class="dot"></span>${n} ${s.ok ? 'OK' : 'failed'} · ${timeAgo(s.time)}</span>`;
+  }).join('');
+}
+
+function sourceNameFromUrl(url) {
+  if (url.includes('finance.yahoo.com')) return 'Yahoo';
+  if (url.includes('nasdaq.com')) return 'Nasdaq';
+  if (url.includes('bing.com')) return 'Bing';
+  return null;
+}
+
+async function fetchJSON(url, { retries = 4, priority = 'core' } = {}) {
+  // Deduplication: if this exact URL is already in-flight, share its promise.
+  if (inFlight.has(url)) return inFlight.get(url);
+
+  const sourceName = sourceNameFromUrl(url);
+  const promise = (async () => {
+    try {
+      for (let attempt = 0; attempt <= retries; attempt++) {
+        // Each attempt is its own queue slot — slot releases on response headers,
+        // so a 429 sleep never blocks other queued requests.
+        const res = await runQueued(
+          () => fetch(buildProxyUrl(url), { headers: { 'X-Return-Format': 'text' } }),
+          priority
+        );
+        if (res.status === 429) {
+          adaptConcurrency(true);
+          await jitter(600 * (attempt + 1));
+          continue;
+        }
+        adaptConcurrency(false);
+        if (!res.ok) throw new Error('Network error ' + res.status);
+        const text = await res.text();
+        markSource(sourceName, true);
+        return JSON.parse(text);
+      }
+      throw new Error('Rate limited');
+    } catch (e) {
+      markSource(sourceName, false);
+      throw e;
+    } finally {
+      inFlight.delete(url);
+    }
+  })();
+
+  inFlight.set(url, promise);
+  return promise;
+}
+
+async function fetchChart(symbol, range = '1d', interval = '5m', priority = 'core') {
+  const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${interval}&range=${range}`;
+  // Intraday intervals move fast (short TTL); longer ranges barely change minute to minute.
+  const ttl = (interval === '5m' || interval === '15m') ? 30_000 : 30 * 60_000;
+  return cached(`chart:${symbol}:${range}:${interval}`, ttl, async () => {
+    const data = await fetchJSON(url, { priority });
+    return data.chart.result[0];
+  });
+}
+
+// Canvas can briefly report clientWidth 0 right after insertion, before the
+// browser has finished layout — retry on the next frame instead of drawing blank.
+function withMeasuredCanvas(canvas, draw) {
+  if (canvas.clientWidth === 0 || canvas.clientHeight === 0) {
+    requestAnimationFrame(() => withMeasuredCanvas(canvas, draw));
+    return;
+  }
+  draw();
+}
+
+function drawLineChart(canvas, timestamps, closes, isUp) {
+  withMeasuredCanvas(canvas, () => drawLineChartNow(canvas, timestamps, closes, isUp));
+}
+
+function drawLineChartNow(canvas, timestamps, closes, isUp) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const points = [];
+  for (let i = 0; i < closes.length; i++) {
+    if (closes[i] != null) points.push(closes[i]);
+  }
+  if (points.length < 2) return;
+
+  const min = Math.min(...points), max = Math.max(...points);
+  const pad = 4;
+  const range = (max - min) || 1;
+  const stepX = (w - pad * 2) / (points.length - 1);
+
+  const cssVars = getComputedStyle(document.documentElement);
+  const color = (isUp ? cssVars.getPropertyValue('--green') : cssVars.getPropertyValue('--red')).trim() || (isUp ? '#3ecf8e' : '#f4574d');
+
+  ctx.beginPath();
+  points.forEach((v, i) => {
+    const x = pad + i * stepX;
+    const y = h - pad - ((v - min) / range) * (h - pad * 2);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  const last = ctx.currentPath || null;
+  ctx.lineTo(pad + (points.length - 1) * stepX, h - pad);
+  ctx.lineTo(pad, h - pad);
+  ctx.closePath();
+  ctx.fillStyle = color + '22';
+  ctx.fill();
+}
+
+const COMPARE_COLORS = ['#5b8cff', '#ffb454', '#c879e0', '#3ecf8e'];
+
+// Normalizes each series to "% change since the start of the visible range" so
+// tickers with very different prices can be compared on one chart.
+function drawMultiLineChart(canvas, seriesList) {
+  withMeasuredCanvas(canvas, () => drawMultiLineChartNow(canvas, seriesList));
+}
+
+function drawMultiLineChartNow(canvas, seriesList) {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(dpr, dpr);
+  ctx.clearRect(0, 0, w, h);
+
+  const normalized = seriesList.map(s => {
+    const points = s.closes.filter(c => c != null);
+    if (points.length < 2) return null;
+    const base = points[0];
+    return { ...s, points: points.map(v => ((v - base) / base) * 100 ) };
+  }).filter(Boolean);
+  if (!normalized.length) return;
+
+  const allVals = normalized.flatMap(s => s.points);
+  const min = Math.min(...allVals, 0), max = Math.max(...allVals, 0);
+  const pad = 4;
+  const range = (max - min) || 1;
+
+  // zero line (starting point for every series)
+  const zeroY = h - pad - ((0 - min) / range) * (h - pad * 2);
+  ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--border').trim() || '#333';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([3, 3]);
+  ctx.beginPath();
+  ctx.moveTo(pad, zeroY);
+  ctx.lineTo(w - pad, zeroY);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  normalized.forEach((s, idx) => {
+    const stepX = (w - pad * 2) / (s.points.length - 1);
+    ctx.beginPath();
+    s.points.forEach((v, i) => {
+      const x = pad + i * stepX;
+      const y = h - pad - ((v - min) / range) * (h - pad * 2);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.strokeStyle = s.color || COMPARE_COLORS[idx % COMPARE_COLORS.length];
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+  });
+}
+
+async function loadChartInto(symbol, container, rangeDef) {
+  const canvas = container.querySelector('canvas');
+  const loadingEl = container.querySelector('.chart-loading');
+  loadingEl.style.display = 'flex';
+  loadingEl.textContent = 'Loading chart…';
+  try {
+    const result = await fetchChart(symbol, rangeDef.range, rangeDef.interval);
+    const closes = result.indicators.quote[0].close;
+    const timestamps = result.timestamp;
+    const first = closes.find(c => c != null);
+    const last = [...closes].reverse().find(c => c != null);
+    drawLineChart(canvas, timestamps, closes, last >= first);
+    loadingEl.style.display = 'none';
+  } catch (e) {
+    loadingEl.textContent = 'Chart unavailable';
+  }
+}
+
+// Builds a chart-wrap + range-tabs block wired to re-fetch on tab click.
+// Reused by the index cards and the stock lookup panel. Pass onRangeChange to
+// take over rendering yourself (used by compare mode); otherwise it defaults
+// to the normal single-symbol absolute-price chart.
+function buildChartBlock(symbol, onRangeChange) {
+  const wrap = document.createElement('div');
+  wrap.innerHTML = `
+    <div class="chart-wrap">
+      <canvas></canvas>
+      <div class="chart-loading">Loading chart…</div>
+    </div>
+    <div class="range-tabs">
+      ${RANGES.map((r, i) => `<span class="range-tab${i === 0 ? ' active' : ''}" data-key="${r.key}">${r.label}</span>`).join('')}
+    </div>`;
+  wrap.querySelectorAll('.range-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      wrap.querySelectorAll('.range-tab').forEach(t => t.classList.remove('active'));
+      tab.classList.add('active');
+      const rangeDef = RANGES.find(r => r.key === tab.dataset.key);
+      if (onRangeChange) onRangeChange(rangeDef);
+      else loadChartInto(symbol, wrap.querySelector('.chart-wrap'), rangeDef);
+    });
+  });
+  return wrap;
+}
+
+function buildIndexCard(idx) {
+  const wrap = document.createElement('div');
+  wrap.className = 'card';
+  wrap.innerHTML = `
+    <div class="index-name">${idx.name}</div>
+    <div class="index-price">—</div>
+    <div class="index-change">—</div>`;
+  wrap.appendChild(buildChartBlock(idx.symbol));
+  return wrap;
+}
+
+async function loadIndices() {
+  const el = document.getElementById('indices');
+  el.innerHTML = '';
+  let latestTime = 0;
+  for (const idx of INDICES) {
+    const card = buildIndexCard(idx);
+    el.appendChild(card);
+    try {
+      const result = await fetchChart(idx.symbol, '1d', '5m');
+      const meta = result.meta;
+      const price = meta.regularMarketPrice;
+      const prevClose = meta.chartPreviousClose;
+      const chg = price - prevClose;
+      const pct = (chg / prevClose) * 100;
+      latestTime = Math.max(latestTime, meta.regularMarketTime || 0);
+      card.querySelector('.index-price').textContent = fmt(price);
+      const chEl = card.querySelector('.index-change');
+      chEl.textContent = `${arrow(chg)} ${fmt(chg)} (${fmt(pct)}%)`;
+      chEl.classList.add(changeClass(chg));
+
+      const closes = result.indicators.quote[0].close;
+      const first = closes.find(c => c != null);
+      const last = [...closes].reverse().find(c => c != null);
+      drawLineChart(card.querySelector('canvas'), result.timestamp, closes, last >= first);
+      card.querySelector('.chart-loading').style.display = 'none';
+    } catch (e) {
+      card.querySelector('.chart-loading').textContent = 'Unavailable';
+    }
+  }
+  document.getElementById('asof').textContent =
+    latestTime ? 'As of ' + new Date(latestTime * 1000).toLocaleString() : '';
+}
+
+async function fetchScreener(scrId, count = 6) {
+  const url = `https://query1.finance.yahoo.com/v1/finance/screener/predefined/saved?count=${count}&scrIds=${scrId}`;
+  return cached(`screener:${scrId}:${count}`, 45_000, async () => {
+    const data = await fetchJSON(url, { priority: 'core' });
+    return data.finance.result[0].quotes;
+  });
+}
+
+// averageAnalystRating from Yahoo looks like "2.1 - Buy"
+function parseRating(averageAnalystRating) {
+  if (!averageAnalystRating) return { score: null, label: 'No rating', cls: 'neutral' };
+  const [scoreStr, ...labelParts] = averageAnalystRating.split(' - ');
+  const score = parseFloat(scoreStr);
+  const label = labelParts.join(' - ') || 'No rating';
+  const l = label.toLowerCase();
+  let cls = 'neutral';
+  if (l.includes('buy')) cls = 'buy';
+  else if (l.includes('hold')) cls = 'hold';
+  else if (l.includes('sell')) cls = 'sell';
+  return { score, label, cls };
+}
+
+// Simple "above/below moving average" trend tag — purely descriptive of where
+// price sits relative to its own recent history, not a forecast.
+function trendTag(label, price, avg) {
+  if (price == null || avg == null || isNaN(avg)) return '';
+  const above = price >= avg;
+  return `<span class="badge ${above ? 'buy' : 'sell'}">${label} ${above ? '▲' : '▼'} $${fmt(avg)}</span>`;
+}
+
+function pctFromHigh(price, high) {
+  if (price == null || high == null) return null;
+  return ((price - high) / high) * 100;
+}
+
+// Flags leveraged/inverse ETFs and similar products where day-to-day price
+// action is mechanically amplified/inverted — moving averages, "sentiment",
+// and even 52-week range mean something different than for an ordinary stock.
+function leveragedCaveat(name, instrumentType) {
+  const isEtf = instrumentType === 'ETF';
+  const leveragedPattern = /\b([23]x|two|three)\b.{0,12}\b(bull|bear)\b|\bbull\b.{0,12}\b[23]x\b|\bultra(short|pro)?\b|\binverse\b|\bleveraged\b|\bdaily\b.{0,20}\b[23]x\b/i;
+  const isLeveraged = leveragedPattern.test(name || '');
+  if (!isEtf && !isLeveraged) return '';
+  const note = isLeveraged
+    ? 'Leveraged/inverse ETF — daily price moves are mechanically amplified or inverted, so moving averages and sentiment heuristics built for ordinary stocks are much less meaningful here.'
+    : 'This is an ETF, not a single company — analyst-rating and earnings-style metrics may not apply the same way they do for individual stocks.';
+  return `<div class="caveat-note">${note}</div>`;
+}
+
+function sentimentFromData(pctChange, ratingScore) {
+  let score = 0;
+  if (pctChange > 1) score += 1;
+  if (pctChange < -1) score -= 1;
+  if (ratingScore != null) {
+    if (ratingScore <= 2.3) score += 1;
+    if (ratingScore >= 3.5) score -= 1;
+  }
+  if (score >= 2) return { label: 'Bullish', cls: 'bullish' };
+  if (score <= -2) return { label: 'Bearish', cls: 'bearish' };
+  return { label: 'Neutral', cls: 'neutral' };
+}
+
+let cardCounter = 0;
+
+function renderMoverCard(q) {
+  const sym = q.symbol;
+  const name = q.shortName || q.longName || sym;
+  const price = q.regularMarketPrice;
+  const chg = q.regularMarketChange;
+  const pct = q.regularMarketChangePercent;
+
+  const r = parseRating(q.averageAnalystRating);
+  const s = sentimentFromData(pct, r.score);
+  const uid = `mv${cardCounter++}`;
+
+  return `
+    <div class="mover-card" data-symbol="${sym}" data-name="${name.replace(/"/g, '&quot;')}" data-uid="${uid}">
+      <div class="mover-top">
+        <div class="mover-id">
+          <div class="sym">${sym}${pinButtonHtml(sym, name)}</div>
+          <div class="nm">${name}</div>
+        </div>
+        <div class="mover-details">
+          <div class="rating-row">
+            <span class="badge ${r.cls}">${r.label}</span>
+            ${r.score != null ? `<span class="muted">avg score ${fmt(r.score, 1)}</span>` : ''}
+          </div>
+          <div class="rating-row">Sentiment: <span class="badge ${s.cls}">${s.label}</span></div>
+          <div class="rating-row">
+            ${trendTag('50d', price, q.fiftyDayAverage)}
+            ${trendTag('200d', price, q.twoHundredDayAverage)}
+          </div>
+          <div class="stat-row">
+            <span>52wk: <b>${q.fiftyTwoWeekRange || '—'}</b></span>
+            <span>Vol: <b>${fmtCompact(q.regularMarketVolume)}</b></span>
+            <span>Mkt Cap: <b>${q.marketCap ? '$' + fmtCompact(q.marketCap) : '—'}</b></span>
+          </div>
+          ${leveragedCaveat(name, q.quoteType)}
+        </div>
+        <div class="mover-price">
+          <div>$${fmt(price)}</div>
+          <div class="${changeClass(chg)}">${arrow(chg)} ${fmt(pct)}%</div>
+        </div>
+      </div>
+      <div class="mover-extra" id="extra-${uid}">
+        <div class="extra-loading">Loading company info…</div>
+        <div class="extra-loading">Loading news…</div>
+      </div>
+    </div>`;
+}
+
+function cleanCompanyName(name) {
+  return name
+    .replace(/,?\s*(Inc|Incorporated|Corp|Corporation|Co|Company|Ltd|Limited|LLC|Holdings?|plc|S\.A\.|N\.V\.)\.?\s*$/i, '')
+    .replace(/[.,]+$/, '')
+    .trim();
+}
+
+async function wikiOpenSearch(query) {
+  const searchUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(query)}&limit=1&namespace=0&format=json&origin=*`;
+  const res = await fetch(searchUrl);
+  const data = await res.json();
+  return data[1] && data[1][0];
+}
+
+// Wikipedia's opensearch is fuzzy and always returns *something* if the query
+// is close to any title, even when nothing relevant exists — e.g. "Ondas Inc"
+// (a drone company) matches "Odas Nicholson" (an unrelated judge), and "JFrog
+// Ltd" matches "Gunbound" (a video game). Two independent signals catch this:
+// (1) Wikipedia italicizes titles of creative works (films, games, albums,
+// ships) by convention, never companies; (2) the one-line `description` field
+// reliably says things like "video game" or gives a birth-death year range for
+// biographies. A query/title word-overlap check catches anything those miss.
+const NON_COMPANY_DESCRIPTION = /\b\d{4}\s*[–-]\s*(\d{4}|present)\b|\bborn\s+\d{4}\b|\b(video game|board game|card game|film|movie|tv series|television series|novel|album|single|song|book|politician|lawyer|judge|attorney|actor|actress|footballer|cricketer|athlete|musician|singer|songwriter|author|painter|sculptor|poet|philosopher|wrestler|boxer|species|genus of|river in|mountain in|village in|town in|municipality|district of|ship|railway station|asteroid)\b/i;
+
+function sharesSignificantWord(query, title) {
+  const words = (s) => (s.toLowerCase().match(/[a-z]{4,}/g) || []);
+  const queryWords = new Set(words(query));
+  if (!queryWords.size) return true; // nothing significant to compare (e.g. all-caps acronym name)
+  return words(title).some((w) => queryWords.has(w));
+}
+
+function looksLikeCompanyPage(summary, matchedQuery) {
+  if (!summary || !summary.extract || summary.type === 'disambiguation') return false;
+  if (summary.displaytitle && /<i>/i.test(summary.displaytitle)) return false;
+  if (NON_COMPANY_DESCRIPTION.test(summary.description || '')) return false;
+  // Check against title + extract, not just title — Wikipedia often redirects a
+  // full company name to a short canonical title (e.g. "Taiwan Semiconductor
+  // Manufacturing" -> "TSMC"), and an acronym alone shares no words with the
+  // query even though it's the right page. The extract still spells out the
+  // full name in its opening sentence.
+  if (!sharesSignificantWord(matchedQuery, summary.title + ' ' + summary.extract)) return false;
+  return true;
+}
+
+async function fetchWikiSummary(name) {
+  // Company descriptions are effectively static — cache for a week.
+  return cached(`wiki:${name}`, 7 * 24 * 3600_000, async () => {
+    try {
+      let title = await wikiOpenSearch(name);
+      let matchedQuery = name;
+      if (!title) {
+        const cleaned = cleanCompanyName(name);
+        if (cleaned && cleaned !== name) {
+          title = await wikiOpenSearch(cleaned);
+          matchedQuery = cleaned;
+        }
+      }
+      if (!title) {
+        // Yahoo's screener data truncates long names mid-word (e.g. "Taiwan
+        // Semiconductor Manufactur"), which defeats the suffix-stripping
+        // above since it expects a clean ending. Drop the last (likely
+        // truncated) word and try once more.
+        const droppedLastWord = name.replace(/\s+\S+$/, '');
+        if (droppedLastWord && droppedLastWord !== name && droppedLastWord.length > 3) {
+          title = await wikiOpenSearch(droppedLastWord);
+          matchedQuery = droppedLastWord;
+        }
+      }
+      if (!title) { markSource('Wikipedia', true); return null; }
+      const summaryRes = await fetch(`https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`);
+      if (!summaryRes.ok) { markSource('Wikipedia', true); return null; }
+      const summary = await summaryRes.json();
+      markSource('Wikipedia', true);
+      if (!looksLikeCompanyPage(summary, matchedQuery)) return null;
+      return { title: summary.title, extract: summary.extract, url: summary.content_urls?.desktop?.page };
+    } catch (e) {
+      markSource('Wikipedia', false);
+      throw e;
+    }
+  });
+}
+
+async function fetchNews(symbol) {
+  const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(symbol)}&newsCount=4&quotesCount=0`;
+  return cached(`news:${symbol}`, 10 * 60_000, async () => {
+    const data = await fetchJSON(url, { priority: 'extra' });
+    return (data.news || []).slice(0, 4);
+  });
+}
+
+function truncate(text, max) {
+  if (text.length <= max) return text;
+  return text.slice(0, max).replace(/\s+\S*$/, '') + '…';
+}
+
+async function populateMoverExtra(card) {
+  if (card.dataset.hydrated) return;
+  card.dataset.hydrated = '1';
+  const sym = card.dataset.symbol;
+  const name = card.dataset.name;
+  const extraEl = card.querySelector('.mover-extra');
+  const [descLoading, newsLoading] = extraEl.children;
+
+  fetchWikiSummary(name).then(info => {
+    if (info && info.extract) {
+      descLoading.outerHTML = `
+        <div class="mover-desc">
+          ${truncate(info.extract, 360)}
+          <span class="wiki-credit">Source: Wikipedia${info.url ? ` — <a href="${info.url}" target="_blank" rel="noopener" style="color:inherit">${info.title}</a>` : ''}</span>
+        </div>`;
+    } else {
+      descLoading.outerHTML = `<div class="mover-desc muted">No company description found.</div>`;
+    }
+  }).catch(() => {
+    descLoading.outerHTML = `<div class="mover-desc err">Couldn't load company info.</div>`;
+  });
+
+  fetchNews(sym).then(articles => {
+    if (articles.length) {
+      newsLoading.outerHTML = `
+        <ul class="news-list">
+          ${articles.map(a => `
+            <li>
+              <a href="${a.link}" target="_blank" rel="noopener">${a.title}</a>
+              <div class="pub">${a.publisher || ''}${a.providerPublishTime ? ' · ' + new Date(a.providerPublishTime * 1000).toLocaleDateString() : ''}</div>
+            </li>`).join('')}
+        </ul>`;
+    } else {
+      newsLoading.outerHTML = `<div class="muted">No recent news found.</div>`;
+    }
+  }).catch(() => {
+    newsLoading.outerHTML = `<div class="err">Couldn't load news.</div>`;
+  });
+}
+
+// Only fetch description+news for cards once they actually scroll into view,
+// instead of firing ~30 requests immediately for cards the user hasn't seen yet.
+const extraObserver = ('IntersectionObserver' in window)
+  ? new IntersectionObserver((entries) => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          populateMoverExtra(entry.target);
+          extraObserver.unobserve(entry.target);
+        }
+      });
+    }, { rootMargin: '300px 0px' })
+  : null;
+
+function hydrateMoverExtras(container) {
+  const cards = container.querySelectorAll('.mover-card');
+  if (!extraObserver) { cards.forEach(populateMoverExtra); return; }
+  cards.forEach(card => extraObserver.observe(card));
+}
+
+// Quietly warms the cache for data that's only fetched on an actual lookup
+// (moving averages, Nasdaq fundamentals), so clicking from a mover card into
+// the Stock Lookup panel feels instant. Runs on the low-priority 'extra' lane
+// so it never competes with visible content for proxy bandwidth.
+function prefetchSymbolExtras(symbols) {
+  symbols.forEach(sym => {
+    fetchMovingAverages(sym, 'extra').catch(() => {});
+    fetchNasdaq(sym, 'info', 'extra').catch(() => {});
+    fetchNasdaq(sym, 'summary', 'extra').catch(() => {});
+  });
+}
+
+async function loadMovers(scrId, targetId) {
+  const el = document.getElementById(targetId);
+  try {
+    const quotes = await fetchScreener(scrId);
+    el.innerHTML = quotes.slice(0, 5).map(renderMoverCard).join('');
+    if (!quotes.length) { el.innerHTML = `<div class="muted">No movers found right now.</div>`; return; }
+    hydrateMoverExtras(el);
+    prefetchSymbolExtras(quotes.slice(0, 5).map(q => q.symbol));
+  } catch (e) {
+    el.innerHTML = `<div class="err">Couldn't load movers (${e.message}). Try refreshing.</div>`;
+  }
+}
+
+async function loadWatchlist() {
+  const el = document.getElementById('watchlist');
+  try {
+    const pools = await Promise.all([
+      fetchScreener('most_actives', 15),
+      fetchScreener('growth_technology_stocks', 15),
+      fetchScreener('undervalued_growth_stocks', 15),
+    ]);
+    const seen = new Set();
+    const candidates = [];
+    for (const pool of pools) {
+      for (const q of pool) {
+        if (seen.has(q.symbol)) continue;
+        seen.add(q.symbol);
+        const r = parseRating(q.averageAnalystRating);
+        if (r.score != null && r.cls === 'buy') candidates.push({ q, r });
+      }
+    }
+    candidates.sort((a, b) => a.r.score - b.r.score);
+    const top = candidates.slice(0, 5);
+    el.innerHTML = top.map(({ q }) => renderMoverCard(q)).join('');
+    if (!top.length) { el.innerHTML = `<div class="muted">No strongly-rated names found right now.</div>`; return; }
+    hydrateMoverExtras(el);
+    prefetchSymbolExtras(top.map(({ q }) => q.symbol));
+  } catch (e) {
+    el.innerHTML = `<div class="err">Couldn't load watchlist (${e.message}). Try refreshing.</div>`;
+  }
+}
+
+// --- Secondary data sources, used to diversify the Stock Lookup panel beyond Yahoo Finance ---
+
+async function fetchNasdaq(symbol, kind, priority = 'extra') {
+  return cached(`nasdaq:${kind}:${symbol}`, 5 * 60_000, async () => {
+    // kind: 'info' | 'summary'. Nasdaq classifies tickers as 'stocks' or 'etf' — try both.
+    for (const assetclass of ['stocks', 'etf']) {
+      try {
+        const url = `https://api.nasdaq.com/api/quote/${encodeURIComponent(symbol)}/${kind}?assetclass=${assetclass}`;
+        const data = await fetchJSON(url, { priority });
+        if (data && data.data && data.data.symbol) return data.data;
+      } catch (e) { /* try next assetclass */ }
+    }
+    return null;
+  });
+}
+
+// If Yahoo's chart endpoint is down/blocked, fall back to a Nasdaq snapshot —
+// no chart history, but enough for a price and day's change.
+async function fetchPriceFallback(symbol) {
+  const info = await fetchNasdaq(symbol, 'info', 'core');
+  if (!info || !info.primaryData) return null;
+  const num = (s) => (s == null ? null : parseFloat(String(s).replace(/[^0-9.-]/g, '')));
+  const price = num(info.primaryData.lastSalePrice);
+  const change = num(info.primaryData.netChange);
+  if (price == null) return null;
+  return { price, change, name: info.companyName || symbol };
+}
+
+async function fetchEarningsSurprise(symbol) {
+  return cached(`earnings:${symbol}`, 6 * 3600_000, async () => {
+    const url = `https://api.nasdaq.com/api/company/${encodeURIComponent(symbol)}/earnings-surprise`;
+    const data = await fetchJSON(url, { priority: 'extra' });
+    return data?.data?.earningsSurpriseTable?.rows || [];
+  });
+}
+
+async function fetchInsiderTrades(symbol) {
+  return cached(`insider:${symbol}`, 6 * 3600_000, async () => {
+    const url = `https://api.nasdaq.com/api/company/${encodeURIComponent(symbol)}/insider-trades?limit=5&type=ALL`;
+    const data = await fetchJSON(url, { priority: 'extra' });
+    return data?.data?.numberOfTrades?.rows || [];
+  });
+}
+
+// Optional: if the user supplies their own free Finnhub key in settings, this
+// unlocks real analyst recommendation trends for ANY ticker, not just names
+// that happen to show up in Yahoo's screener pools. Finnhub allows direct
+// browser CORS, so no proxy/queue needed.
+async function fetchFinnhubRecommendation(symbol) {
+  if (!SETTINGS.finnhubKey) return null;
+  return cached(`finnhub:${symbol}`, 60 * 60_000, async () => {
+    try {
+      const res = await fetch(`https://finnhub.io/api/v1/stock/recommendation?symbol=${encodeURIComponent(symbol)}&token=${encodeURIComponent(SETTINGS.finnhubKey)}`);
+      if (!res.ok) throw new Error('Finnhub error ' + res.status);
+      const data = await res.json();
+      markSource('Finnhub', true);
+      return (data && data[0]) || null;
+    } catch (e) {
+      markSource('Finnhub', false);
+      throw e;
+    }
+  });
+}
+
+// Google News RSS returns 451 through the proxy, so Bing News RSS is the second
+// independent news source instead. What comes back depends on the proxy: the
+// default public one (jina) mangles the RSS into "### [title](link)" markdown,
+// while a raw-passthrough proxy (e.g. the self-hosted Cloudflare Worker in
+// cloudflare-worker.js) returns the actual RSS/XML untouched. Try XML first
+// and fall back to the markdown pattern, so this works with either.
+async function fetchBingNews(query) {
+  const url = `https://www.bing.com/news/search?q=${encodeURIComponent(query)}&format=rss`;
+  return cached(`bing:${query}`, 10 * 60_000, async () => {
+    let text;
+    try {
+      text = await runQueued(async () => {
+        for (let attempt = 0; attempt <= 4; attempt++) {
+          const res = await fetch(buildProxyUrl(url));
+          if (res.status === 429) { await sleep(600 * (attempt + 1)); continue; }
+          if (!res.ok) throw new Error('Network error ' + res.status);
+          return res.text();
+        }
+        throw new Error('Rate limited');
+      }, 'extra');
+      markSource('Bing', true);
+    } catch (e) {
+      markSource('Bing', false);
+      throw e;
+    }
+
+    const xmlItems = Array.from(new DOMParser().parseFromString(text, 'text/xml').querySelectorAll('item'))
+      .slice(0, 4)
+      .map(item => ({
+        title: item.querySelector('title')?.textContent || '',
+        link: item.querySelector('link')?.textContent || '#',
+        pubDate: item.querySelector('pubDate')?.textContent || null,
+      }))
+      .filter(i => i.title);
+    if (xmlItems.length) return xmlItems;
+
+    const items = [];
+    const re = /### \[([^\]]+)\]\(([^)]+)\)\n\n([^\n]*)\n\n\[[^\]]*\]\([^)]*\)\n\n([^\n]*GMT)/g;
+    let m;
+    while ((m = re.exec(text)) && items.length < 4) {
+      items.push({ title: m[1], link: m[2], pubDate: m[4] });
+    }
+    return items;
+  });
+}
+
+async function fetchYahooQuickSearch(symbol) {
+  const url = `https://query1.finance.yahoo.com/v1/finance/search?q=${encodeURIComponent(symbol)}&newsCount=0&quotesCount=1`;
+  return cached(`quicksearch:${symbol}`, 30 * 60_000, async () => {
+    const data = await fetchJSON(url, { priority: 'extra' });
+    return (data.quotes || [])[0] || null;
+  });
+}
+
+// Mover cards get 50/200-day averages for free from the screener payload, but an
+// arbitrary lookup symbol needs them computed from a year of daily closes.
+async function fetchMovingAverages(symbol, priority = 'core') {
+  try {
+    const result = await fetchChart(symbol, '1y', '1d', priority);
+    const closes = (result.indicators.quote[0].close || []).filter(c => c != null);
+    const sma = (n) => closes.length >= n
+      ? closes.slice(-n).reduce((a, b) => a + b, 0) / n
+      : null;
+    return { sma50: sma(50), sma200: sma(200) };
+  } catch (e) {
+    return { sma50: null, sma200: null };
+  }
+}
+
+function statBlock(label, value) {
+  return `<div>${label}<b>${value ?? '—'}</b></div>`;
+}
+
+function newsColumn(title, articles, sourceLabel) {
+  if (!articles || !articles.length) {
+    return `<div class="lookup-col"><h4>${title}</h4><div class="muted">No recent articles found.</div></div>`;
+  }
+  return `
+    <div class="lookup-col">
+      <h4>${title}</h4>
+      <ul class="news-list">
+        ${articles.map(a => `
+          <li>
+            <a href="${a.link}" target="_blank" rel="noopener">${a.title}</a>
+            <div class="pub">${a.publisher || a.source || sourceLabel}${a.providerPublishTime ? ' · ' + new Date(a.providerPublishTime * 1000).toLocaleDateString() : (a.pubDate ? ' · ' + new Date(a.pubDate).toLocaleDateString() : '')}</div>
+          </li>`).join('')}
+      </ul>
+    </div>`;
+}
+
+async function runLookup(rawSymbol) {
+  const symbol = rawSymbol.trim().toUpperCase();
+  if (!symbol) return;
+  const section = document.getElementById('lookupSection');
+  const resultEl = document.getElementById('lookupResult');
+  section.style.display = '';
+  resultEl.innerHTML = `<div class="loading">Looking up ${symbol} across Yahoo Finance, Nasdaq, Wikipedia &amp; Bing News…</div>`;
+  section.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+  let chartResult, nasdaqInfo, nasdaqSummary, usingFallback = false, meta, price, chg, pct, name;
+  try {
+    chartResult = await fetchChart(symbol, '1d', '5m');
+    meta = chartResult.meta;
+    price = meta.regularMarketPrice;
+    chg = price - meta.chartPreviousClose;
+    pct = (chg / meta.chartPreviousClose) * 100;
+    name = meta.longName || meta.shortName || symbol;
+  } catch (e) {
+    const fb = await fetchPriceFallback(symbol).catch(() => null);
+    if (!fb) {
+      resultEl.innerHTML = `<div class="err">Couldn't find a price for "${symbol}" — Yahoo Finance is unreachable and no Nasdaq fallback was found. Check the ticker and try again.</div>`;
+      return;
+    }
+    usingFallback = true;
+    price = fb.price;
+    chg = fb.change;
+    pct = fb.change != null ? (fb.change / (fb.price - fb.change)) * 100 : null;
+    name = fb.name;
+    meta = { regularMarketPrice: price, regularMarketVolume: null, fiftyTwoWeekLow: null, fiftyTwoWeekHigh: null, regularMarketDayLow: null, regularMarketDayHigh: null };
+  }
+  trackRecentSymbol(symbol);
+
+  const [yahooQuote, nasdaqInfoRes, nasdaqSummaryRes] = await Promise.all([
+    fetchYahooQuickSearch(symbol).catch(() => null),
+    fetchNasdaq(symbol, 'info').catch(() => null),
+    fetchNasdaq(symbol, 'summary').catch(() => null),
+  ]);
+  nasdaqInfo = nasdaqInfoRes;
+  nasdaqSummary = nasdaqSummaryRes?.summaryData;
+
+  resultEl.innerHTML = `
+    <div class="lookup-card" id="lookupCard">
+      <div class="lookup-head">
+        <div>
+          <div class="sym">${symbol} <span class="source-tag">${usingFallback ? 'Nasdaq fallback' : 'Yahoo'}</span>${pinButtonHtml(symbol, name)}</div>
+          <div class="nm">${name}${yahooQuote ? ` · ${yahooQuote.sectorDisp || ''}${yahooQuote.industryDisp ? ' — ' + yahooQuote.industryDisp : ''}` : ''}</div>
+        </div>
+        <div class="price">
+          <div>$${fmt(price)}</div>
+          <div class="${changeClass(chg)}">${arrow(chg)} ${fmt(chg)}${pct != null ? ` (${fmt(pct)}%)` : ''}</div>
+        </div>
+      </div>
+      ${usingFallback
+        ? `<div class="caveat-note">Yahoo Finance's chart data was unreachable, so this is a snapshot from Nasdaq.com instead — no historical chart, moving averages, or compare mode available for this lookup.</div>`
+        : `<div id="lookupChart"></div>
+      <div class="compare-row">
+        <span class="muted" style="font-size:12px;">Compare:</span>
+        <input type="text" id="compareInput" placeholder="Add ticker, e.g. MSFT" autocomplete="off" />
+        <button type="button" id="compareAddBtn">Add</button>
+        <div class="compare-legend" id="compareLegend"></div>
+      </div>`}
+      <div class="lookup-stats">
+        ${statBlock('Day Range (Yahoo)', meta.regularMarketDayLow != null ? `${fmt(meta.regularMarketDayLow)} – ${fmt(meta.regularMarketDayHigh)}` : null)}
+        ${statBlock('52-Week Range (Yahoo)', meta.fiftyTwoWeekLow != null ? `${fmt(meta.fiftyTwoWeekLow)} – ${fmt(meta.fiftyTwoWeekHigh)}` : null)}
+        ${statBlock('Off 52-Wk High (Yahoo)', meta.fiftyTwoWeekHigh != null ? `${fmt(pctFromHigh(price, meta.fiftyTwoWeekHigh))}%` : null)}
+        ${statBlock('Volume (Yahoo)', fmtCompact(meta.regularMarketVolume))}
+        ${statBlock('Market Cap (Nasdaq)', nasdaqSummary?.MarketCap?.value && nasdaqSummary.MarketCap.value !== 'N/A' ? '$' + fmtCompact(Number(nasdaqSummary.MarketCap.value.replace(/,/g, ''))) : null)}
+        ${statBlock('1-Yr Analyst Target (Nasdaq)', nasdaqSummary?.OneYrTarget?.value && nasdaqSummary.OneYrTarget.value !== 'N/A' ? nasdaqSummary.OneYrTarget.value : null)}
+        ${statBlock('Beta (Nasdaq)', nasdaqSummary?.Beta?.value ?? null)}
+        ${statBlock('Avg Daily Volume (Nasdaq)', nasdaqSummary?.AverageVolume?.value && nasdaqSummary.AverageVolume.value !== 'N/A' ? nasdaqSummary.AverageVolume.value : null)}
+      </div>
+      <div class="rating-row" id="lookupTrend" style="margin-top:12px;">
+        <span class="${usingFallback ? 'muted' : 'extra-loading'}">${usingFallback ? 'Unavailable without Yahoo chart history.' : 'Loading moving averages…'}</span>
+      </div>
+      ${SETTINGS.finnhubKey ? `
+      <div class="rating-row" id="lookupFinnhub" style="margin-top:8px;">
+        <span class="extra-loading">Loading analyst consensus…</span>
+      </div>` : ''}
+      ${leveragedCaveat(name, meta.instrumentType)}
+      <div class="lookup-extra">
+        <div class="lookup-col">
+          <h4>Company Description <span class="source-tag">Wikipedia</span></h4>
+          <div id="lookupDesc" class="extra-loading">Loading…</div>
+        </div>
+        <div class="lookup-col" id="lookupNewsYahoo">
+          <h4>News <span class="source-tag">Yahoo</span></h4>
+          <div class="extra-loading">Loading…</div>
+        </div>
+        <div class="lookup-col" id="lookupNewsBing">
+          <h4>News <span class="source-tag">Bing</span></h4>
+          <div class="extra-loading">Loading…</div>
+        </div>
+      </div>
+      <div class="lookup-extra2">
+        <div class="lookup-col" id="lookupEarnings">
+          <h4>Earnings History <span class="source-tag">Nasdaq</span></h4>
+          <div class="extra-loading">Loading…</div>
+        </div>
+        <div class="lookup-col" id="lookupInsiders">
+          <h4>Insider Activity <span class="source-tag">Nasdaq</span></h4>
+          <div class="extra-loading">Loading…</div>
+        </div>
+      </div>
+      <div class="status-strip" data-live></div>
+    </div>`;
+
+  renderStatusStripEl(resultEl.querySelector('.status-strip[data-live]'));
+
+  // Compare mode: overlays up to 3 extra symbols as normalized % change on the
+  // same chart. With no extras it's just the normal single-symbol price chart.
+  // None of this is available in fallback mode since it needs Yahoo's chart history.
+  if (!usingFallback) {
+    const compareState = { range: RANGES[0], extras: [] };
+
+    const renderLookupChart = async () => {
+      const chartWrap = document.getElementById('lookupChart').querySelector('.chart-wrap');
+      const canvas = chartWrap.querySelector('canvas');
+      const loadingEl = chartWrap.querySelector('.chart-loading');
+      if (!compareState.extras.length) {
+        loadChartInto(symbol, chartWrap, compareState.range);
+        document.getElementById('compareLegend').innerHTML = '';
+        return;
+      }
+      loadingEl.style.display = 'flex';
+      loadingEl.textContent = 'Loading comparison…';
+      try {
+        const allSymbols = [symbol, ...compareState.extras];
+        const results = await Promise.all(allSymbols.map(s => fetchChart(s, compareState.range.range, compareState.range.interval).catch(() => null)));
+        const series = allSymbols.map((s, i) => ({
+          label: s,
+          color: COMPARE_COLORS[i % COMPARE_COLORS.length],
+          closes: results[i] ? results[i].indicators.quote[0].close : [],
+        })).filter(s => s.closes.length);
+        drawMultiLineChart(canvas, series);
+        loadingEl.style.display = 'none';
+        document.getElementById('compareLegend').innerHTML = series.map(s => `
+          <span class="compare-chip">
+            <span class="swatch" style="background:${s.color}"></span>${s.label}
+            ${s.label !== symbol ? `<button type="button" data-remove-compare="${s.label}">✕</button>` : ''}
+          </span>`).join('');
+      } catch (e) {
+        loadingEl.textContent = 'Comparison unavailable';
+      }
+    };
+
+    document.getElementById('lookupChart').appendChild(buildChartBlock(symbol, (rangeDef) => {
+      compareState.range = rangeDef;
+      renderLookupChart();
+    }));
+    renderLookupChart();
+
+    const addCompareSymbol = () => {
+      const input = document.getElementById('compareInput');
+      const sym = input.value.trim().toUpperCase();
+      if (!sym || sym === symbol || compareState.extras.includes(sym)) return;
+      if (compareState.extras.length >= 3) return;
+      compareState.extras.push(sym);
+      input.value = '';
+      renderLookupChart();
+    };
+    document.getElementById('compareAddBtn').addEventListener('click', addCompareSymbol);
+    document.getElementById('compareInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); addCompareSymbol(); }
+    });
+    document.getElementById('compareLegend').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-remove-compare]');
+      if (!btn) return;
+      compareState.extras = compareState.extras.filter(s => s !== btn.dataset.removeCompare);
+      renderLookupChart();
+    });
+
+    fetchMovingAverages(symbol).then(({ sma50, sma200 }) => {
+      const trendEl = document.getElementById('lookupTrend');
+      const tags = [trendTag('50d avg', price, sma50), trendTag('200d avg', price, sma200)].filter(Boolean);
+      trendEl.innerHTML = tags.length ? tags.join(' ') : '<span class="muted">Not enough history for moving averages.</span>';
+    }).catch(() => {
+      document.getElementById('lookupTrend').innerHTML = '<span class="err">Couldn\'t compute moving averages.</span>';
+    });
+  }
+
+  // Shareable/bookmarkable lookup URL, e.g. ?symbol=SOXL
+  const url = new URL(window.location);
+  url.searchParams.set('symbol', symbol);
+  history.replaceState(null, '', url);
+
+  fetchWikiSummary(name).then(info => {
+    const el = document.getElementById('lookupDesc');
+    if (info && info.extract) {
+      el.outerHTML = `<div id="lookupDesc" class="mover-desc">${truncate(info.extract, 420)}
+        <span class="wiki-credit">Source: Wikipedia — <a href="${info.url}" target="_blank" rel="noopener" style="color:inherit">${info.title}</a></span></div>`;
+    } else {
+      el.outerHTML = `<div id="lookupDesc" class="mover-desc muted">No company description found.</div>`;
+    }
+  }).catch(() => {
+    document.getElementById('lookupDesc').outerHTML = `<div id="lookupDesc" class="mover-desc err">Couldn't load company info.</div>`;
+  });
+
+  const bingQuery = `${symbol} ${cleanCompanyName(name)}`.trim();
+
+  fetchNews(symbol).then(articles => {
+    document.getElementById('lookupNewsYahoo').innerHTML =
+      `<h4>News <span class="source-tag">Yahoo</span></h4>` +
+      (articles.length
+        ? `<ul class="news-list">${articles.map(a => `<li><a href="${a.link}" target="_blank" rel="noopener">${a.title}</a><div class="pub">${a.publisher || ''}${a.providerPublishTime ? ' · ' + new Date(a.providerPublishTime * 1000).toLocaleDateString() : ''}</div></li>`).join('')}</ul>`
+        : `<div class="muted">No recent articles found.</div>`);
+  }).catch(() => {
+    document.getElementById('lookupNewsYahoo').innerHTML = `<h4>News <span class="source-tag">Yahoo</span></h4><div class="err">Couldn't load news.</div>`;
+  });
+
+  fetchBingNews(`${bingQuery} stock`).then(articles => {
+    document.getElementById('lookupNewsBing').innerHTML =
+      `<h4>News <span class="source-tag">Bing</span></h4>` +
+      (articles.length
+        ? `<ul class="news-list">${articles.map(a => `<li><a href="${a.link}" target="_blank" rel="noopener">${a.title}</a><div class="pub">${a.pubDate ? new Date(a.pubDate).toLocaleDateString() : ''}</div></li>`).join('')}</ul>`
+        : `<div class="muted">No recent articles found.</div>`);
+  }).catch(() => {
+    document.getElementById('lookupNewsBing').innerHTML = `<h4>News <span class="source-tag">Bing</span></h4><div class="err">Couldn't load news.</div>`;
+  });
+
+  // Earnings history and insider activity come straight from Nasdaq, independent
+  // of Yahoo, so these still work even when the price snapshot used the fallback.
+  fetchEarningsSurprise(symbol).then(rows => {
+    const el = document.getElementById('lookupEarnings');
+    const header = `<h4>Earnings History <span class="source-tag">Nasdaq</span></h4>`;
+    if (!rows.length) { el.innerHTML = header + `<div class="muted">No earnings history found.</div>`; return; }
+    el.innerHTML = header + `
+      <table class="earnings-table">
+        <tr><th>Quarter</th><th>EPS</th><th>Forecast</th><th>Surprise</th></tr>
+        ${rows.slice(0, 4).map(r => {
+          const surprise = parseFloat(r.percentageSurprise);
+          const cls = isNaN(surprise) ? '' : (surprise >= 0 ? 'up' : 'down');
+          return `<tr>
+            <td>${r.fiscalQtrEnd}</td>
+            <td>$${r.eps}</td>
+            <td>$${r.consensusForecast}</td>
+            <td class="${cls}">${isNaN(surprise) ? '—' : (surprise >= 0 ? '+' : '') + surprise.toFixed(1) + '%'}</td>
+          </tr>`;
+        }).join('')}
+      </table>`;
+  }).catch(() => {
+    document.getElementById('lookupEarnings').innerHTML = `<h4>Earnings History <span class="source-tag">Nasdaq</span></h4><div class="err">Couldn't load earnings history.</div>`;
+  });
+
+  fetchInsiderTrades(symbol).then(rows => {
+    const el = document.getElementById('lookupInsiders');
+    const header = `<h4>Insider Activity <span class="source-tag">Nasdaq</span></h4>`;
+    const buys = rows.find(r => r.insiderTrade === 'Number of Open Market Buys');
+    const sells = rows.find(r => r.insiderTrade === 'Number of Sells');
+    if (!buys && !sells) { el.innerHTML = header + `<div class="muted">No insider activity found.</div>`; return; }
+    el.innerHTML = header + `
+      <div class="insider-stats">
+        <div><div class="stat up">${buys?.months3 ?? '—'}</div><div class="lbl">Buys (3mo)</div></div>
+        <div><div class="stat down">${sells?.months3 ?? '—'}</div><div class="lbl">Sells (3mo)</div></div>
+      </div>
+      <div class="muted" style="font-size:11px; margin-top:8px;">
+        Last 12 months: ${buys?.months12 ?? '—'} buys · ${sells?.months12 ?? '—'} sells
+      </div>`;
+  }).catch(() => {
+    document.getElementById('lookupInsiders').innerHTML = `<h4>Insider Activity <span class="source-tag">Nasdaq</span></h4><div class="err">Couldn't load insider activity.</div>`;
+  });
+
+  if (SETTINGS.finnhubKey) {
+    fetchFinnhubRecommendation(symbol).then(rec => {
+      const el = document.getElementById('lookupFinnhub');
+      if (!rec) { el.innerHTML = `<span class="muted">No Finnhub analyst data for ${symbol}.</span>`; return; }
+      const total = rec.strongBuy + rec.buy + rec.hold + rec.sell + rec.strongSell;
+      el.innerHTML = `
+        <span class="muted">Finnhub consensus (${rec.period}):</span>
+        <span class="badge buy">${rec.strongBuy + rec.buy} Buy</span>
+        <span class="badge hold">${rec.hold} Hold</span>
+        <span class="badge sell">${rec.sell + rec.strongSell} Sell</span>
+        <span class="muted">(${total} analysts)</span>`;
+    }).catch(() => {
+      document.getElementById('lookupFinnhub').innerHTML = `<span class="err">Couldn't load Finnhub analyst data — check your API key in settings.</span>`;
+    });
+  }
+}
+
+document.getElementById('searchForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = document.getElementById('searchInput');
+  runLookup(input.value);
+});
+
+// --- Settings popover wiring ---
+const settingsBtn = document.getElementById('settingsBtn');
+const settingsPopover = document.getElementById('settingsPopover');
+
+function openSettingsPopover() {
+  document.getElementById('finnhubKeyInput').value = SETTINGS.finnhubKey || '';
+  document.getElementById('proxyBaseInput').value = SETTINGS.proxyBase || '';
+  applyTheme(SETTINGS.theme);
+  settingsPopover.style.display = '';
+}
+
+settingsBtn.addEventListener('click', () => {
+  const isOpen = settingsPopover.style.display !== 'none';
+  settingsPopover.style.display = isOpen ? 'none' : '';
+  if (!isOpen) openSettingsPopover();
+});
+document.getElementById('settingsClose').addEventListener('click', () => { settingsPopover.style.display = 'none'; });
+document.addEventListener('click', (e) => {
+  if (settingsPopover.style.display !== 'none' && !settingsPopover.contains(e.target) && e.target !== settingsBtn) {
+    settingsPopover.style.display = 'none';
+  }
+});
+
+document.querySelectorAll('[data-theme-choice]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    saveSettings({ theme: btn.dataset.themeChoice });
+    applyTheme(btn.dataset.themeChoice);
+  });
+});
+
+document.getElementById('saveFinnhubKey').addEventListener('click', () => {
+  saveSettings({ finnhubKey: document.getElementById('finnhubKeyInput').value.trim() });
+});
+document.getElementById('clearFinnhubKey').addEventListener('click', () => {
+  saveSettings({ finnhubKey: '' });
+  document.getElementById('finnhubKeyInput').value = '';
+});
+document.getElementById('saveProxyBase').addEventListener('click', () => {
+  saveSettings({ proxyBase: document.getElementById('proxyBaseInput').value.trim() });
+});
+document.getElementById('resetProxyBase').addEventListener('click', () => {
+  saveSettings({ proxyBase: '' });
+  document.getElementById('proxyBaseInput').value = '';
+});
+
+applyTheme(SETTINGS.theme);
+
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('sw.js').catch(() => { /* offline caching is a nice-to-have, not required */ });
+  });
+}
+
+// Deep-linkable lookups: opening index.html?symbol=SOXL runs that search automatically.
+const deepLinkSymbol = new URLSearchParams(window.location.search).get('symbol');
+if (deepLinkSymbol) {
+  document.getElementById('searchInput').value = deepLinkSymbol;
+  runLookup(deepLinkSymbol);
+}
+
+loadIndices();
+loadMovers('day_gainers', 'gainers');
+loadMovers('day_losers', 'losers');
+loadWatchlist();
+renderPinnedWatchlist();
+renderRecentChips();
+</script>
+
+</body>
+</html>
