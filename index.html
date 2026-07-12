@@ -4,21 +4,30 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Market Pulse</title>
+<meta name="description" content="Live multi-source stock market dashboard — indices, biggest movers, analyst ratings, news, and research for any ticker.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📈</text></svg>">
+<link rel="preconnect" href="https://r.jina.ai" crossorigin>
+<link rel="preconnect" href="https://en.wikipedia.org" crossorigin>
 <script>
   // Applied before first paint so switching themes never flashes the wrong one.
+  // No saved choice = follow the OS preference.
   try {
     const s = JSON.parse(localStorage.getItem('mp_settings_v1') || '{}');
-    if (s.theme === 'light') document.documentElement.setAttribute('data-theme', 'light');
+    const light = s.theme === 'light' ||
+      (!s.theme && window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches);
+    if (light) document.documentElement.setAttribute('data-theme', 'light');
   } catch (e) { /* ignore */ }
 </script>
 <style>
   :root{
     --bg:#0b0e14; --panel:#11151f; --panel2:#161b27; --border:#232938;
     --text:#e6e9f0; --muted:#8a93a6; --green:#3ecf8e; --red:#f4574d; --accent:#5b8cff; --warn:#ffc156;
+    color-scheme:dark;
   }
   :root[data-theme="light"]{
     --bg:#f4f5f7; --panel:#ffffff; --panel2:#eef0f3; --border:#dde1e7;
     --text:#1a1d24; --muted:#5b6573; --green:#1f9d63; --red:#d8392f; --accent:#3b66e0; --warn:#9a6b00;
+    color-scheme:light;
   }
   *{box-sizing:border-box;}
   body{
@@ -59,8 +68,8 @@
   .up{color:var(--green);} .down{color:var(--red);}
   .range-tabs{display:flex; gap:4px; margin-top:14px; flex-wrap:wrap;}
   .range-tab{
-    font-size:11px; font-weight:600; color:var(--muted); background:var(--panel2);
-    border:1px solid var(--border); border-radius:6px; padding:3px 8px; cursor:pointer;
+    font-family:inherit; font-size:11px; font-weight:600; color:var(--muted); background:var(--panel2);
+    border:1px solid var(--border); border-radius:6px; padding:3px 8px; cursor:pointer; line-height:1.4;
   }
   .range-tab.active{color:var(--text); background:color-mix(in srgb, var(--accent) 18%, var(--panel2)); border-color:var(--accent);}
   .chart-wrap{margin-top:10px; position:relative; height:90px;}
@@ -114,6 +123,18 @@
   .muted{color:var(--muted);}
   .err{color:var(--red); font-size:13px;}
   .loading{color:var(--muted); font-size:13px; padding:20px 0;}
+  @keyframes softPulse{0%,100%{opacity:.9}50%{opacity:.45}}
+  .loading,.extra-loading,.chart-loading{animation:softPulse 1.6s ease-in-out infinite;}
+  .retry-btn{
+    margin-left:8px; font-family:inherit; font-size:12px; font-weight:600; padding:3px 10px;
+    border-radius:6px; cursor:pointer; border:1px solid var(--border); background:var(--panel2); color:var(--text);
+  }
+  .retry-btn:hover{border-color:var(--accent);}
+  .dot-live{
+    display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--green);
+    margin-right:5px; animation:softPulse 2s ease-in-out infinite;
+  }
+  .pinned-card canvas.spark{width:100%; height:26px; display:block; margin-top:4px;}
   footer{padding:20px 32px 40px; color:var(--muted); font-size:12px; text-align:center; max-width:900px; margin:0 auto; line-height:1.6;}
   @media (max-width:640px){
     .mover-top{grid-template-columns:1fr; text-align:left;}
@@ -354,8 +375,9 @@ const SETTINGS_KEY = 'mp_settings_v1';
 const DEFAULT_PROXY_TEMPLATE = 'https://r.jina.ai/{raw}';
 
 function loadSettings() {
-  try { return Object.assign({ theme: 'dark', finnhubKey: '', proxyBase: '' }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); }
-  catch (e) { return { theme: 'dark', finnhubKey: '', proxyBase: '' }; }
+  // theme '' = no explicit choice; applyTheme resolves it from the OS preference.
+  try { return Object.assign({ theme: '', finnhubKey: '', proxyBase: '' }, JSON.parse(localStorage.getItem(SETTINGS_KEY) || '{}')); }
+  catch (e) { return { theme: '', finnhubKey: '', proxyBase: '' }; }
 }
 
 function saveSettings(patch) {
@@ -373,9 +395,12 @@ function buildProxyUrl(target) {
 }
 
 function applyTheme(theme) {
-  document.documentElement.setAttribute('data-theme', theme === 'light' ? 'light' : 'dark');
+  const resolved = (theme === 'light' || theme === 'dark')
+    ? theme
+    : (window.matchMedia && matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  document.documentElement.setAttribute('data-theme', resolved);
   document.querySelectorAll('[data-theme-choice]').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.themeChoice === theme);
+    btn.classList.toggle('active', btn.dataset.themeChoice === resolved);
   });
 }
 
@@ -412,6 +437,13 @@ function arrow(n) {
   return n > 0 ? '▲' : (n < 0 ? '▼' : '');
 }
 
+// All externally-sourced strings (API names, news titles, user input) pass
+// through this before landing in innerHTML.
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
 // --- Persistent watchlist: pin any symbol from a mover card or lookup, stored locally. ---
 const WATCHLIST_KEY = 'mp_watchlist_v1';
 
@@ -440,7 +472,7 @@ function togglePin(symbol, name) {
 
 function pinButtonHtml(symbol, name) {
   const pinned = isPinned(symbol);
-  return `<button type="button" class="pin-btn${pinned ? ' pinned' : ''}" data-pin-symbol="${symbol}" data-pin-name="${name.replace(/"/g, '&quot;')}">${pinned ? '★ Pinned' : '☆ Pin'}</button>`;
+  return `<button type="button" class="pin-btn${pinned ? ' pinned' : ''}" data-pin-symbol="${esc(symbol)}" data-pin-name="${esc(name)}">${pinned ? '★ Pinned' : '☆ Pin'}</button>`;
 }
 
 document.addEventListener('click', (e) => {
@@ -456,30 +488,40 @@ async function renderPinnedWatchlist() {
     return;
   }
   grid.innerHTML = list.map(w => `
-    <div class="pinned-card" data-symbol="${w.symbol}">
+    <div class="pinned-card" data-symbol="${esc(w.symbol)}">
       <div class="row">
-        <span class="sym" data-go-symbol="${w.symbol}">${w.symbol}</span>
-        <button type="button" class="pin-btn pinned" data-pin-symbol="${w.symbol}" data-pin-name="${w.name.replace(/"/g, '&quot;')}">✕</button>
+        <span class="sym" data-go-symbol="${esc(w.symbol)}">${esc(w.symbol)}</span>
+        <button type="button" class="pin-btn pinned" data-pin-symbol="${esc(w.symbol)}" data-pin-name="${esc(w.name)}">✕</button>
       </div>
-      <div class="muted" style="font-size:11px;">${w.name}</div>
+      <div class="muted" style="font-size:11px;">${esc(w.name)}</div>
       <div class="price-line">—</div>
+      <canvas class="spark"></canvas>
     </div>`).join('');
 
-  list.forEach(async (w) => {
+  updatePinnedPrices(grid, list);
+}
+
+// Separate from the render so the live-refresh interval can update prices and
+// sparklines in place without rebuilding (and flashing) the cards.
+async function updatePinnedPrices(grid, list, priority = 'core') {
+  await Promise.all(list.map(async (w) => {
+    const card = () => grid.querySelector(`.pinned-card[data-symbol="${w.symbol}"]`);
     try {
-      const result = await fetchChart(w.symbol, '1d', '5m');
+      const result = await fetchChart(w.symbol, '1d', '5m', priority);
       const meta = result.meta;
       const chg = meta.regularMarketPrice - meta.chartPreviousClose;
       const pct = (chg / meta.chartPreviousClose) * 100;
-      const card = grid.querySelector(`.pinned-card[data-symbol="${w.symbol}"] .price-line`);
-      if (card) {
-        card.innerHTML = `$${fmt(meta.regularMarketPrice)} <span class="${changeClass(chg)}">${arrow(chg)} ${fmt(pct)}%</span>`;
-      }
+      const el = card();
+      if (!el) return;
+      el.querySelector('.price-line').innerHTML =
+        `$${fmt(meta.regularMarketPrice)} <span class="${changeClass(chg)}">${arrow(chg)} ${fmt(pct)}%</span>`;
+      const spark = el.querySelector('canvas.spark');
+      if (spark) drawLineChart(spark, result.timestamp, result.indicators.quote[0].close, chg >= 0);
     } catch (e) {
-      const card = grid.querySelector(`.pinned-card[data-symbol="${w.symbol}"] .price-line`);
-      if (card) card.innerHTML = `<span class="muted">price unavailable</span>`;
+      const el = card();
+      if (el) el.querySelector('.price-line').innerHTML = `<span class="muted">price unavailable</span>`;
     }
-  });
+  }));
 }
 
 document.addEventListener('click', (e) => {
@@ -508,7 +550,7 @@ function renderRecentChips() {
   const el = document.getElementById('recentChips');
   if (!list.length) { el.innerHTML = ''; return; }
   el.innerHTML = `<span class="muted" style="font-size:11px;">Recent:</span> ` +
-    list.map(s => `<span class="recent-chip" data-go-symbol="${s}">${s}</span>`).join('');
+    list.map(s => `<span class="recent-chip" data-go-symbol="${esc(s)}">${esc(s)}</span>`).join('');
 }
 
 // r.jina.ai rate-limits aggressively, so all proxied requests share one
@@ -567,28 +609,61 @@ function jitter(ms) { return sleep(ms * (0.75 + Math.random() * 0.5)); }
 // within the TTL window) skip the network/proxy queue entirely and render instantly. ---
 const CACHE_PREFIX = 'mp_cache_v1_';
 
-function cacheGet(key) {
+function cacheGetEntry(key) {
   try {
     const raw = localStorage.getItem(CACHE_PREFIX + key);
     if (!raw) return undefined;
     const { t, ttl, v } = JSON.parse(raw);
-    if (Date.now() - t > ttl) return undefined;
-    return v;
+    return { v, fresh: Date.now() - t <= ttl };
   } catch (e) { return undefined; }
 }
 
+function cacheGet(key) {
+  const entry = cacheGetEntry(key);
+  return entry && entry.fresh ? entry.v : undefined;
+}
+
+// On quota errors, drop expired entries first, then the oldest half of what's
+// left, so one bloated chart payload can't permanently disable caching.
+function pruneCache() {
+  const live = [];
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const k = localStorage.key(i);
+    if (!k || !k.startsWith(CACHE_PREFIX)) continue;
+    try {
+      const { t, ttl } = JSON.parse(localStorage.getItem(k));
+      if (Date.now() - t > ttl) localStorage.removeItem(k);
+      else live.push({ k, t });
+    } catch (e) { localStorage.removeItem(k); }
+  }
+  live.sort((a, b) => a.t - b.t)
+    .slice(0, Math.ceil(live.length / 2))
+    .forEach(({ k }) => localStorage.removeItem(k));
+}
+
 function cacheSet(key, value, ttl) {
-  try {
-    localStorage.setItem(CACHE_PREFIX + key, JSON.stringify({ t: Date.now(), ttl, v: value }));
-  } catch (e) { /* storage disabled or full — degrade to no caching */ }
+  const payload = JSON.stringify({ t: Date.now(), ttl, v: value });
+  try { localStorage.setItem(CACHE_PREFIX + key, payload); }
+  catch (e) {
+    pruneCache();
+    try { localStorage.setItem(CACHE_PREFIX + key, payload); }
+    catch (e2) { /* storage disabled — degrade to no caching */ }
+  }
 }
 
 async function cached(key, ttlMs, fn) {
-  const hit = cacheGet(key);
-  if (hit !== undefined) return hit;
-  const value = await fn();
-  cacheSet(key, value, ttlMs);
-  return value;
+  const entry = cacheGetEntry(key);
+  if (entry && entry.fresh) return entry.v;
+  try {
+    const value = await fn();
+    cacheSet(key, value, ttlMs);
+    return value;
+  } catch (e) {
+    // Stale-while-error: expired data beats an error card when the proxy is
+    // rate-limited — the next successful refresh replaces it.
+    if (entry !== undefined) return entry.v;
+    throw e;
+  }
 }
 
 // --- Per-source health tracking, so failures/staleness are visible instead of
@@ -689,8 +764,15 @@ function withMeasuredCanvas(canvas, draw) {
   draw();
 }
 
+// canvas → redraw-at-current-size fn (window resize) and → drawn series
+// (hover tooltips). WeakMaps so removed cards don't leak.
+const chartRedraw = new WeakMap();
+const chartHover = new WeakMap();
+
 function drawLineChart(canvas, timestamps, closes, isUp) {
   withMeasuredCanvas(canvas, () => drawLineChartNow(canvas, timestamps, closes, isUp));
+  chartRedraw.set(canvas, () => drawLineChartNow(canvas, timestamps, closes, isUp));
+  wireChartHover(canvas);
 }
 
 function drawLineChartNow(canvas, timestamps, closes, isUp) {
@@ -702,10 +784,14 @@ function drawLineChartNow(canvas, timestamps, closes, isUp) {
   ctx.scale(dpr, dpr);
   ctx.clearRect(0, 0, w, h);
 
-  const points = [];
+  const points = [], ts = [];
   for (let i = 0; i < closes.length; i++) {
-    if (closes[i] != null) points.push(closes[i]);
+    if (closes[i] != null) {
+      points.push(closes[i]);
+      ts.push(timestamps ? timestamps[i] : null);
+    }
   }
+  chartHover.set(canvas, { points, ts, isUp });
   if (points.length < 2) return;
 
   const min = Math.min(...points), max = Math.max(...points);
@@ -726,7 +812,6 @@ function drawLineChartNow(canvas, timestamps, closes, isUp) {
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
-  const last = ctx.currentPath || null;
   ctx.lineTo(pad + (points.length - 1) * stepX, h - pad);
   ctx.lineTo(pad, h - pad);
   ctx.closePath();
@@ -734,12 +819,96 @@ function drawLineChartNow(canvas, timestamps, closes, isUp) {
   ctx.fill();
 }
 
+// --- Hover crosshair: price + time readout following the cursor on any
+// single-series chart. Redraws the base chart each move, then overlays. ---
+function wireChartHover(canvas) {
+  if (canvas.dataset.hoverWired) return;
+  canvas.dataset.hoverWired = '1';
+  canvas.addEventListener('mousemove', (e) => {
+    const data = chartHover.get(canvas);
+    if (!data || data.points.length < 2) return;
+    const rect = canvas.getBoundingClientRect();
+    const pad = 4, w = canvas.clientWidth;
+    const stepX = (w - pad * 2) / (data.points.length - 1);
+    const i = Math.max(0, Math.min(data.points.length - 1, Math.round((e.clientX - rect.left - pad) / stepX)));
+    const redraw = chartRedraw.get(canvas);
+    if (redraw) redraw();
+    drawCrosshair(canvas, data, i);
+  });
+  canvas.addEventListener('mouseleave', () => {
+    const redraw = chartRedraw.get(canvas);
+    if (redraw) redraw();
+  });
+}
+
+function fmtChartTime(ts, allTs) {
+  const d = new Date(ts * 1000);
+  const spanDays = ((allTs[allTs.length - 1] || 0) - (allTs[0] || 0)) / 86400;
+  if (spanDays <= 5) return d.toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return d.toLocaleDateString(undefined, { year: '2-digit', month: 'numeric', day: 'numeric' });
+}
+
+function drawCrosshair(canvas, data, i) {
+  const ctx = canvas.getContext('2d');
+  const pad = 4, w = canvas.clientWidth, h = canvas.clientHeight;
+  const min = Math.min(...data.points), max = Math.max(...data.points);
+  const range = (max - min) || 1;
+  const stepX = (w - pad * 2) / (data.points.length - 1);
+  const x = pad + i * stepX;
+  const v = data.points[i];
+  const y = h - pad - ((v - min) / range) * (h - pad * 2);
+  const css = getComputedStyle(document.documentElement);
+
+  ctx.strokeStyle = css.getPropertyValue('--muted').trim() || '#888';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([2, 3]);
+  ctx.beginPath();
+  ctx.moveTo(x, 0);
+  ctx.lineTo(x, h);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.beginPath();
+  ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+  ctx.fillStyle = css.getPropertyValue(data.isUp ? '--green' : '--red').trim() || '#888';
+  ctx.fill();
+
+  const t = data.ts[i];
+  const label = `$${fmt(v)}${t ? ' · ' + fmtChartTime(t, data.ts) : ''}`;
+  ctx.font = '10px -apple-system, BlinkMacSystemFont, sans-serif';
+  const tw = ctx.measureText(label).width + 10;
+  const lx = Math.min(Math.max(x - tw / 2, 2), w - tw - 2);
+  ctx.fillStyle = css.getPropertyValue('--panel2').trim() || '#222';
+  ctx.strokeStyle = css.getPropertyValue('--border').trim() || '#333';
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(lx, 2, tw, 16, 4); else ctx.rect(lx, 2, tw, 16);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = css.getPropertyValue('--text').trim() || '#eee';
+  ctx.fillText(label, lx + 5, 13.5);
+}
+
+// Canvas bitmaps don't rescale with CSS — without this, charts stretch blurry
+// when the window resizes. Redraw every live chart at its new size, debounced.
+let chartResizeTimer;
+window.addEventListener('resize', () => {
+  clearTimeout(chartResizeTimer);
+  chartResizeTimer = setTimeout(() => {
+    document.querySelectorAll('canvas').forEach(c => {
+      const redraw = chartRedraw.get(c);
+      if (redraw) redraw();
+    });
+  }, 150);
+});
+
 const COMPARE_COLORS = ['#5b8cff', '#ffb454', '#c879e0', '#3ecf8e'];
 
 // Normalizes each series to "% change since the start of the visible range" so
 // tickers with very different prices can be compared on one chart.
 function drawMultiLineChart(canvas, seriesList) {
   withMeasuredCanvas(canvas, () => drawMultiLineChartNow(canvas, seriesList));
+  chartRedraw.set(canvas, () => drawMultiLineChartNow(canvas, seriesList));
+  chartHover.delete(canvas); // no single-series tooltip on compare overlays
 }
 
 function drawMultiLineChartNow(canvas, seriesList) {
@@ -819,7 +988,7 @@ function buildChartBlock(symbol, onRangeChange) {
       <div class="chart-loading">Loading chart…</div>
     </div>
     <div class="range-tabs">
-      ${RANGES.map((r, i) => `<span class="range-tab${i === 0 ? ' active' : ''}" data-key="${r.key}">${r.label}</span>`).join('')}
+      ${RANGES.map((r, i) => `<button type="button" class="range-tab${i === 0 ? ' active' : ''}" data-key="${r.key}">${r.label}</button>`).join('')}
     </div>`;
   wrap.querySelectorAll('.range-tab').forEach(tab => {
     tab.addEventListener('click', () => {
@@ -836,6 +1005,7 @@ function buildChartBlock(symbol, onRangeChange) {
 function buildIndexCard(idx) {
   const wrap = document.createElement('div');
   wrap.className = 'card';
+  wrap.dataset.symbol = idx.symbol;
   wrap.innerHTML = `
     <div class="index-name">${idx.name}</div>
     <div class="index-price">—</div>
@@ -844,37 +1014,56 @@ function buildIndexCard(idx) {
   return wrap;
 }
 
+function updateAsOf(latestTime) {
+  if (!latestTime) return;
+  document.getElementById('asof').innerHTML =
+    `<span class="dot-live"></span>As of ${new Date(latestTime * 1000).toLocaleString()} · refreshes every 2 min`;
+}
+
+// Refreshes one index card's price/change text; only redraws the chart when
+// the 1D tab is still active, so it never clobbers a range the user picked.
+async function updateIndexCard(card, symbol, priority = 'core') {
+  const result = await fetchChart(symbol, '1d', '5m', priority);
+  const meta = result.meta;
+  const price = meta.regularMarketPrice;
+  const prevClose = meta.chartPreviousClose;
+  const chg = price - prevClose;
+  const pct = (chg / prevClose) * 100;
+  card.querySelector('.index-price').textContent = fmt(price);
+  const chEl = card.querySelector('.index-change');
+  chEl.textContent = `${arrow(chg)} ${fmt(chg)} (${fmt(pct)}%)`;
+  chEl.classList.remove('up', 'down');
+  const cls = changeClass(chg);
+  if (cls) chEl.classList.add(cls);
+
+  const active = card.querySelector('.range-tab.active');
+  if (!active || active.dataset.key === '1d') {
+    const closes = result.indicators.quote[0].close;
+    const first = closes.find(c => c != null);
+    const last = [...closes].reverse().find(c => c != null);
+    drawLineChart(card.querySelector('canvas'), result.timestamp, closes, last >= first);
+    card.querySelector('.chart-loading').style.display = 'none';
+  }
+  return meta.regularMarketTime || 0;
+}
+
 async function loadIndices() {
   const el = document.getElementById('indices');
   el.innerHTML = '';
-  let latestTime = 0;
-  for (const idx of INDICES) {
+  // All three indices load concurrently — the queue interleaves them, so the
+  // first card paints as soon as its own data lands instead of waiting in line.
+  const cards = INDICES.map(idx => {
     const card = buildIndexCard(idx);
     el.appendChild(card);
-    try {
-      const result = await fetchChart(idx.symbol, '1d', '5m');
-      const meta = result.meta;
-      const price = meta.regularMarketPrice;
-      const prevClose = meta.chartPreviousClose;
-      const chg = price - prevClose;
-      const pct = (chg / prevClose) * 100;
-      latestTime = Math.max(latestTime, meta.regularMarketTime || 0);
-      card.querySelector('.index-price').textContent = fmt(price);
-      const chEl = card.querySelector('.index-change');
-      chEl.textContent = `${arrow(chg)} ${fmt(chg)} (${fmt(pct)}%)`;
-      chEl.classList.add(changeClass(chg));
-
-      const closes = result.indicators.quote[0].close;
-      const first = closes.find(c => c != null);
-      const last = [...closes].reverse().find(c => c != null);
-      drawLineChart(card.querySelector('canvas'), result.timestamp, closes, last >= first);
-      card.querySelector('.chart-loading').style.display = 'none';
-    } catch (e) {
-      card.querySelector('.chart-loading').textContent = 'Unavailable';
-    }
-  }
-  document.getElementById('asof').textContent =
-    latestTime ? 'As of ' + new Date(latestTime * 1000).toLocaleString() : '';
+    return card;
+  });
+  const times = await Promise.all(INDICES.map((idx, i) =>
+    updateIndexCard(cards[i], idx.symbol).catch(() => {
+      cards[i].querySelector('.chart-loading').textContent = 'Unavailable';
+      return 0;
+    })
+  ));
+  updateAsOf(Math.max(0, ...times));
 }
 
 async function fetchScreener(scrId, count = 6) {
@@ -953,11 +1142,11 @@ function renderMoverCard(q) {
   const uid = `mv${cardCounter++}`;
 
   return `
-    <div class="mover-card" data-symbol="${sym}" data-name="${name.replace(/"/g, '&quot;')}" data-uid="${uid}">
+    <div class="mover-card" data-symbol="${esc(sym)}" data-name="${esc(name)}" data-uid="${uid}">
       <div class="mover-top">
         <div class="mover-id">
-          <div class="sym">${sym}${pinButtonHtml(sym, name)}</div>
-          <div class="nm">${name}</div>
+          <div class="sym">${esc(sym)}${pinButtonHtml(sym, name)}</div>
+          <div class="nm">${esc(name)}</div>
         </div>
         <div class="mover-details">
           <div class="rating-row">
@@ -1104,8 +1293,8 @@ async function populateMoverExtra(card) {
     if (info && info.extract) {
       descLoading.outerHTML = `
         <div class="mover-desc">
-          ${truncate(info.extract, 360)}
-          <span class="wiki-credit">Source: Wikipedia${info.url ? ` — <a href="${info.url}" target="_blank" rel="noopener" style="color:inherit">${info.title}</a>` : ''}</span>
+          ${esc(truncate(info.extract, 360))}
+          <span class="wiki-credit">Source: Wikipedia${info.url ? ` — <a href="${esc(info.url)}" target="_blank" rel="noopener" style="color:inherit">${esc(info.title)}</a>` : ''}</span>
         </div>`;
     } else {
       descLoading.outerHTML = `<div class="mover-desc muted">No company description found.</div>`;
@@ -1120,8 +1309,8 @@ async function populateMoverExtra(card) {
         <ul class="news-list">
           ${articles.map(a => `
             <li>
-              <a href="${a.link}" target="_blank" rel="noopener">${a.title}</a>
-              <div class="pub">${a.publisher || ''}${a.providerPublishTime ? ' · ' + new Date(a.providerPublishTime * 1000).toLocaleDateString() : ''}</div>
+              <a href="${esc(a.link)}" target="_blank" rel="noopener">${esc(a.title)}</a>
+              <div class="pub">${esc(a.publisher || '')}${a.providerPublishTime ? ' · ' + new Date(a.providerPublishTime * 1000).toLocaleDateString() : ''}</div>
             </li>`).join('')}
         </ul>`;
     } else {
@@ -1172,18 +1361,22 @@ async function loadMovers(scrId, targetId) {
     hydrateMoverExtras(el);
     prefetchSymbolExtras(quotes.slice(0, 5).map(q => q.symbol));
   } catch (e) {
-    el.innerHTML = `<div class="err">Couldn't load movers (${e.message}). Try refreshing.</div>`;
+    el.innerHTML = `<div class="err">Couldn't load movers (${esc(e.message)}).<button type="button" class="retry-btn" data-retry="movers:${scrId}:${targetId}">Retry</button></div>`;
   }
 }
 
 async function loadWatchlist() {
   const el = document.getElementById('watchlist');
   try {
-    const pools = await Promise.all([
+    // allSettled: one rate-limited screener shouldn't blank the whole section —
+    // screen whatever pools did come back.
+    const settled = await Promise.allSettled([
       fetchScreener('most_actives', 15),
       fetchScreener('growth_technology_stocks', 15),
       fetchScreener('undervalued_growth_stocks', 15),
     ]);
+    const pools = settled.filter(s => s.status === 'fulfilled').map(s => s.value);
+    if (!pools.length) throw settled[0].reason;
     const seen = new Set();
     const candidates = [];
     for (const pool of pools) {
@@ -1201,9 +1394,19 @@ async function loadWatchlist() {
     hydrateMoverExtras(el);
     prefetchSymbolExtras(top.map(({ q }) => q.symbol));
   } catch (e) {
-    el.innerHTML = `<div class="err">Couldn't load watchlist (${e.message}). Try refreshing.</div>`;
+    el.innerHTML = `<div class="err">Couldn't load watchlist (${esc(e.message)}).<button type="button" class="retry-btn" data-retry="watchlist">Retry</button></div>`;
   }
 }
+
+// One delegated handler routes every Retry button back to its loader.
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-retry]');
+  if (!btn) return;
+  const [kind, a, b] = btn.dataset.retry.split(':');
+  if (kind === 'movers') loadMovers(a, b);
+  else if (kind === 'watchlist') loadWatchlist();
+  else if (kind === 'lookup') runLookup(a);
+});
 
 // --- Secondary data sources, used to diversify the Stock Lookup panel beyond Yahoo Finance ---
 
@@ -1350,13 +1553,19 @@ function newsColumn(title, articles, sourceLabel) {
     </div>`;
 }
 
+// Guards against out-of-order results: if the user searches twice quickly, a
+// slow first lookup must not overwrite the second one's UI when it finally lands.
+let lookupSeq = 0;
+
 async function runLookup(rawSymbol) {
   const symbol = rawSymbol.trim().toUpperCase();
   if (!symbol) return;
+  const seq = ++lookupSeq;
+  const alive = () => seq === lookupSeq;
   const section = document.getElementById('lookupSection');
   const resultEl = document.getElementById('lookupResult');
   section.style.display = '';
-  resultEl.innerHTML = `<div class="loading">Looking up ${symbol} across Yahoo Finance, Nasdaq, Wikipedia &amp; Bing News…</div>`;
+  resultEl.innerHTML = `<div class="loading">Looking up ${esc(symbol)} across Yahoo Finance, Nasdaq, Wikipedia &amp; Bing News…</div>`;
   section.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
   let chartResult, nasdaqInfo, nasdaqSummary, usingFallback = false, meta, price, chg, pct, name;
@@ -1369,8 +1578,9 @@ async function runLookup(rawSymbol) {
     name = meta.longName || meta.shortName || symbol;
   } catch (e) {
     const fb = await fetchPriceFallback(symbol).catch(() => null);
+    if (!alive()) return;
     if (!fb) {
-      resultEl.innerHTML = `<div class="err">Couldn't find a price for "${symbol}" — Yahoo Finance is unreachable and no Nasdaq fallback was found. Check the ticker and try again.</div>`;
+      resultEl.innerHTML = `<div class="err">Couldn't find a price for "${esc(symbol)}" — Yahoo Finance is unreachable and no Nasdaq fallback was found. Check the ticker and try again.<button type="button" class="retry-btn" data-retry="lookup:${esc(symbol)}">Retry</button></div>`;
       return;
     }
     usingFallback = true;
@@ -1380,6 +1590,7 @@ async function runLookup(rawSymbol) {
     name = fb.name;
     meta = { regularMarketPrice: price, regularMarketVolume: null, fiftyTwoWeekLow: null, fiftyTwoWeekHigh: null, regularMarketDayLow: null, regularMarketDayHigh: null };
   }
+  if (!alive()) return;
   trackRecentSymbol(symbol);
 
   const [yahooQuote, nasdaqInfoRes, nasdaqSummaryRes] = await Promise.all([
@@ -1387,6 +1598,7 @@ async function runLookup(rawSymbol) {
     fetchNasdaq(symbol, 'info').catch(() => null),
     fetchNasdaq(symbol, 'summary').catch(() => null),
   ]);
+  if (!alive()) return;
   nasdaqInfo = nasdaqInfoRes;
   nasdaqSummary = nasdaqSummaryRes?.summaryData;
 
@@ -1394,8 +1606,8 @@ async function runLookup(rawSymbol) {
     <div class="lookup-card" id="lookupCard">
       <div class="lookup-head">
         <div>
-          <div class="sym">${symbol} <span class="source-tag">${usingFallback ? 'Nasdaq fallback' : 'Yahoo'}</span>${pinButtonHtml(symbol, name)}</div>
-          <div class="nm">${name}${yahooQuote ? ` · ${yahooQuote.sectorDisp || ''}${yahooQuote.industryDisp ? ' — ' + yahooQuote.industryDisp : ''}` : ''}</div>
+          <div class="sym">${esc(symbol)} <span class="source-tag">${usingFallback ? 'Nasdaq fallback' : 'Yahoo'}</span>${pinButtonHtml(symbol, name)}</div>
+          <div class="nm">${esc(name)}${yahooQuote ? ` · ${esc(yahooQuote.sectorDisp || '')}${yahooQuote.industryDisp ? ' — ' + esc(yahooQuote.industryDisp) : ''}` : ''}</div>
         </div>
         <div class="price">
           <div>$${fmt(price)}</div>
@@ -1522,10 +1734,12 @@ async function runLookup(rawSymbol) {
     });
 
     fetchMovingAverages(symbol).then(({ sma50, sma200 }) => {
+      if (!alive()) return;
       const trendEl = document.getElementById('lookupTrend');
       const tags = [trendTag('50d avg', price, sma50), trendTag('200d avg', price, sma200)].filter(Boolean);
       trendEl.innerHTML = tags.length ? tags.join(' ') : '<span class="muted">Not enough history for moving averages.</span>';
     }).catch(() => {
+      if (!alive()) return;
       document.getElementById('lookupTrend').innerHTML = '<span class="err">Couldn\'t compute moving averages.</span>';
     });
   }
@@ -1536,42 +1750,49 @@ async function runLookup(rawSymbol) {
   history.replaceState(null, '', url);
 
   fetchWikiSummary(name).then(info => {
+    if (!alive()) return;
     const el = document.getElementById('lookupDesc');
     if (info && info.extract) {
-      el.outerHTML = `<div id="lookupDesc" class="mover-desc">${truncate(info.extract, 420)}
-        <span class="wiki-credit">Source: Wikipedia — <a href="${info.url}" target="_blank" rel="noopener" style="color:inherit">${info.title}</a></span></div>`;
+      el.outerHTML = `<div id="lookupDesc" class="mover-desc">${esc(truncate(info.extract, 420))}
+        <span class="wiki-credit">Source: Wikipedia — <a href="${esc(info.url)}" target="_blank" rel="noopener" style="color:inherit">${esc(info.title)}</a></span></div>`;
     } else {
       el.outerHTML = `<div id="lookupDesc" class="mover-desc muted">No company description found.</div>`;
     }
   }).catch(() => {
+    if (!alive()) return;
     document.getElementById('lookupDesc').outerHTML = `<div id="lookupDesc" class="mover-desc err">Couldn't load company info.</div>`;
   });
 
   const bingQuery = `${symbol} ${cleanCompanyName(name)}`.trim();
 
   fetchNews(symbol).then(articles => {
+    if (!alive()) return;
     document.getElementById('lookupNewsYahoo').innerHTML =
       `<h4>News <span class="source-tag">Yahoo</span></h4>` +
       (articles.length
-        ? `<ul class="news-list">${articles.map(a => `<li><a href="${a.link}" target="_blank" rel="noopener">${a.title}</a><div class="pub">${a.publisher || ''}${a.providerPublishTime ? ' · ' + new Date(a.providerPublishTime * 1000).toLocaleDateString() : ''}</div></li>`).join('')}</ul>`
+        ? `<ul class="news-list">${articles.map(a => `<li><a href="${esc(a.link)}" target="_blank" rel="noopener">${esc(a.title)}</a><div class="pub">${esc(a.publisher || '')}${a.providerPublishTime ? ' · ' + new Date(a.providerPublishTime * 1000).toLocaleDateString() : ''}</div></li>`).join('')}</ul>`
         : `<div class="muted">No recent articles found.</div>`);
   }).catch(() => {
+    if (!alive()) return;
     document.getElementById('lookupNewsYahoo').innerHTML = `<h4>News <span class="source-tag">Yahoo</span></h4><div class="err">Couldn't load news.</div>`;
   });
 
   fetchBingNews(`${bingQuery} stock`).then(articles => {
+    if (!alive()) return;
     document.getElementById('lookupNewsBing').innerHTML =
       `<h4>News <span class="source-tag">Bing</span></h4>` +
       (articles.length
-        ? `<ul class="news-list">${articles.map(a => `<li><a href="${a.link}" target="_blank" rel="noopener">${a.title}</a><div class="pub">${a.pubDate ? new Date(a.pubDate).toLocaleDateString() : ''}</div></li>`).join('')}</ul>`
+        ? `<ul class="news-list">${articles.map(a => `<li><a href="${esc(a.link)}" target="_blank" rel="noopener">${esc(a.title)}</a><div class="pub">${a.pubDate ? new Date(a.pubDate).toLocaleDateString() : ''}</div></li>`).join('')}</ul>`
         : `<div class="muted">No recent articles found.</div>`);
   }).catch(() => {
+    if (!alive()) return;
     document.getElementById('lookupNewsBing').innerHTML = `<h4>News <span class="source-tag">Bing</span></h4><div class="err">Couldn't load news.</div>`;
   });
 
   // Earnings history and insider activity come straight from Nasdaq, independent
   // of Yahoo, so these still work even when the price snapshot used the fallback.
   fetchEarningsSurprise(symbol).then(rows => {
+    if (!alive()) return;
     const el = document.getElementById('lookupEarnings');
     const header = `<h4>Earnings History <span class="source-tag">Nasdaq</span></h4>`;
     if (!rows.length) { el.innerHTML = header + `<div class="muted">No earnings history found.</div>`; return; }
@@ -1582,18 +1803,20 @@ async function runLookup(rawSymbol) {
           const surprise = parseFloat(r.percentageSurprise);
           const cls = isNaN(surprise) ? '' : (surprise >= 0 ? 'up' : 'down');
           return `<tr>
-            <td>${r.fiscalQtrEnd}</td>
-            <td>$${r.eps}</td>
-            <td>$${r.consensusForecast}</td>
+            <td>${esc(r.fiscalQtrEnd)}</td>
+            <td>$${esc(r.eps)}</td>
+            <td>$${esc(r.consensusForecast)}</td>
             <td class="${cls}">${isNaN(surprise) ? '—' : (surprise >= 0 ? '+' : '') + surprise.toFixed(1) + '%'}</td>
           </tr>`;
         }).join('')}
       </table>`;
   }).catch(() => {
+    if (!alive()) return;
     document.getElementById('lookupEarnings').innerHTML = `<h4>Earnings History <span class="source-tag">Nasdaq</span></h4><div class="err">Couldn't load earnings history.</div>`;
   });
 
   fetchInsiderTrades(symbol).then(rows => {
+    if (!alive()) return;
     const el = document.getElementById('lookupInsiders');
     const header = `<h4>Insider Activity <span class="source-tag">Nasdaq</span></h4>`;
     const buys = rows.find(r => r.insiderTrade === 'Number of Open Market Buys');
@@ -1601,20 +1824,22 @@ async function runLookup(rawSymbol) {
     if (!buys && !sells) { el.innerHTML = header + `<div class="muted">No insider activity found.</div>`; return; }
     el.innerHTML = header + `
       <div class="insider-stats">
-        <div><div class="stat up">${buys?.months3 ?? '—'}</div><div class="lbl">Buys (3mo)</div></div>
-        <div><div class="stat down">${sells?.months3 ?? '—'}</div><div class="lbl">Sells (3mo)</div></div>
+        <div><div class="stat up">${esc(buys?.months3 ?? '—')}</div><div class="lbl">Buys (3mo)</div></div>
+        <div><div class="stat down">${esc(sells?.months3 ?? '—')}</div><div class="lbl">Sells (3mo)</div></div>
       </div>
       <div class="muted" style="font-size:11px; margin-top:8px;">
-        Last 12 months: ${buys?.months12 ?? '—'} buys · ${sells?.months12 ?? '—'} sells
+        Last 12 months: ${esc(buys?.months12 ?? '—')} buys · ${esc(sells?.months12 ?? '—')} sells
       </div>`;
   }).catch(() => {
+    if (!alive()) return;
     document.getElementById('lookupInsiders').innerHTML = `<h4>Insider Activity <span class="source-tag">Nasdaq</span></h4><div class="err">Couldn't load insider activity.</div>`;
   });
 
   if (SETTINGS.finnhubKey) {
     fetchFinnhubRecommendation(symbol).then(rec => {
+      if (!alive()) return;
       const el = document.getElementById('lookupFinnhub');
-      if (!rec) { el.innerHTML = `<span class="muted">No Finnhub analyst data for ${symbol}.</span>`; return; }
+      if (!rec) { el.innerHTML = `<span class="muted">No Finnhub analyst data for ${esc(symbol)}.</span>`; return; }
       const total = rec.strongBuy + rec.buy + rec.hold + rec.sell + rec.strongSell;
       el.innerHTML = `
         <span class="muted">Finnhub consensus (${rec.period}):</span>
@@ -1623,6 +1848,7 @@ async function runLookup(rawSymbol) {
         <span class="badge sell">${rec.sell + rec.strongSell} Sell</span>
         <span class="muted">(${total} analysts)</span>`;
     }).catch(() => {
+      if (!alive()) return;
       document.getElementById('lookupFinnhub').innerHTML = `<span class="err">Couldn't load Finnhub analyst data — check your API key in settings.</span>`;
     });
   }
@@ -1632,6 +1858,17 @@ document.getElementById('searchForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const input = document.getElementById('searchInput');
   runLookup(input.value);
+});
+
+// "/" jumps to the search box from anywhere; Escape closes the settings popover.
+document.addEventListener('keydown', (e) => {
+  const tag = document.activeElement?.tagName || '';
+  if (e.key === '/' && !/^(INPUT|TEXTAREA|SELECT)$/.test(tag)) {
+    e.preventDefault();
+    document.getElementById('searchInput').focus();
+  } else if (e.key === 'Escape') {
+    document.getElementById('settingsPopover').style.display = 'none';
+  }
 });
 
 // --- Settings popover wiring ---
@@ -1700,6 +1937,19 @@ loadMovers('day_losers', 'losers');
 loadWatchlist();
 renderPinnedWatchlist();
 renderRecentChips();
+
+// Live refresh: index prices and pinned tickers every 2 minutes, but only while
+// the tab is visible, and on the low-priority lane so a user action (search,
+// range switch) always jumps ahead of it in the request queue.
+const LIVE_REFRESH_MS = 2 * 60_000;
+setInterval(() => {
+  if (document.hidden) return;
+  document.querySelectorAll('#indices .card[data-symbol]').forEach(card => {
+    updateIndexCard(card, card.dataset.symbol, 'extra').then(updateAsOf).catch(() => {});
+  });
+  const list = getWatchlist();
+  if (list.length) updatePinnedPrices(document.getElementById('pinnedGrid'), list, 'extra');
+}, LIVE_REFRESH_MS);
 </script>
 
 </body>
